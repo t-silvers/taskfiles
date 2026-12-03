@@ -1,0 +1,13 @@
+version: '3'
+
+vars:
+  TESTS: '{{.TESTS | default "tests/"}}'
+
+tasks:
+  doctor: bats --version
+
+  test:
+    aliases: [default]
+    desc: Run Bats test suite
+    cmds:
+      - bats --print-output-on-failure {{.FLAGS}} {{.CLI_ARGS | default .TESTS}}

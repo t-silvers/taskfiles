@@ -1,0 +1,21 @@
+version: '3'
+
+includes:
+  apm: ./apm
+  bats: ./bats
+  biome: ./biome
+  brew: ./homebrew
+  check-jsonschema: ./check_jsonschema
+  chezmoi: ./chezmoi
+  curl: ./curl
+  gh: ./github_cli
+  git: ./git
+  jactionlint: ./jactionlint
+  mise: ./mise
+  openspec: ./openspec
+  ruff: ./astral/ruff
+  task: ./task
+  ty: ./astral/ty
+  uv: ./astral/uv
+  yamllint: ./yamllint
+  zizmor: ./zizmor

@@ -1,0 +1,28 @@
+version: '3'
+
+vars:
+  TASKFILE_GLOB: '{{.TASKFILE_GLOB | default "**/Taskfile*.yml"}}'
+
+tasks:
+  default:
+    aliases: [check]
+    desc: Check JSON and YAML files against a JSON Schema
+    shopt: [globstar]
+    cmds:
+      - check-jsonschema -v --builtin-schema {{.SCHEMA}} {{.FILES}}
+    requires:
+      vars: [FILES, SCHEMA]
+
+  doctor: check-jsonschema --version
+
+  check:taskfiles:
+    desc: Check Taskfiles against Taskfile schema
+    cmds:
+      - task: check
+        vars: { FILES: '{{.TASKFILE_GLOB}}', SCHEMA: vendor.taskfile }
+
+        # How do I clear the cache?
+        #
+        # There is no special command for clearing the cache. Simply find
+        # the cache directory based on the information above and remove it
+        # or any of its contents.

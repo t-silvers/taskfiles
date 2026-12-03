@@ -1,0 +1,13 @@
+version: '3'
+
+tasks:
+  format:
+    desc: Format Python files with Ruff
+    cmds:
+      - ruff format .
+
+  lint:
+    desc: Lint Python files
+    cmds:
+      - ruff check .
+      - ruff format --check .

@@ -1,0 +1,17 @@
+version: '3'
+
+tasks:
+  validate:
+    desc: Validate OpenSpec changes and specs strictly
+    cmds:
+      - openspec validate --all --strict
+
+  status:
+    desc: Show OpenSpec change status
+    cmds:
+      - openspec status
+
+  doctor:
+    desc: Run OpenSpec environment diagnostics
+    cmds:
+      - openspec doctor

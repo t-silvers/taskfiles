@@ -1,0 +1,23 @@
+version: '3'
+
+tasks:
+  doctor: git --version
+
+  ls-remote:
+    desc: List references in a remote repository
+    cmds:
+      - git ls-remote {{.FLAGS}} {{.REPO}} {{.REF}}{{if .FIELD}} | cut -f{{.FIELD}}{{end}}
+    requires:
+      vars: [REPO]
+
+  ls-remote:sha:
+    desc: Print commit SHA for REPO at REF (defaults to HEAD)
+    cmds:
+      - task: ls-remote
+        vars:
+          FLAGS: --exit-code
+          REPO: '{{.REPO}}'
+          REF: '{{.REF | default "HEAD"}}'
+          FIELD: '1'
+    requires:
+      vars: [REPO]

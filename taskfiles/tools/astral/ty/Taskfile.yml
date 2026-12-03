@@ -1,0 +1,6 @@
+version: '3'
+
+tasks:
+  doctor: ty version
+
+  check: ty check

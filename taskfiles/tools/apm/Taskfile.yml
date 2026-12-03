@@ -1,0 +1,18 @@
+version: '3'
+
+tasks:
+  install:
+    desc: Install APM dependencies
+    cmds:
+      - apm install
+
+  check:
+    desc: Verify frozen APM lockfile and audit packages
+    cmds:
+      - apm install --frozen
+      - apm audit --ci
+
+  update:
+    desc: Update APM dependencies
+    cmds:
+      - apm update

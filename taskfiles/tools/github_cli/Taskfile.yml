@@ -1,0 +1,39 @@
+version: '3'
+
+tasks:
+  api:
+    desc: Call a GitHub API endpoint
+    cmds:
+      - gh api {{.FLAGS}} {{.ENDPOINT}}{{if .EXPR}} --jq '{{.EXPR}}'{{end}}
+    requires:
+      vars: [ENDPOINT]
+
+  repo:sha:
+    desc: Print commit SHA for REPO at REF (defaults to HEAD)
+    cmds:
+      - task: api
+        vars:
+          ENDPOINT: repos/{{.REPO}}/commits/{{.REF | default "HEAD"}}
+          EXPR: .sha
+    requires:
+      vars: [REPO]
+
+  repo:clone:
+    prompt: Clone {{.REPO}}{{if .DIR}} to {{.DIR}}{{end}}?
+    cmds:
+      - gh repo clone {{.REPO}} {{.DIR}}
+    preconditions:
+      - command -v gh
+      - '[ ! -d "{{.DIR}}" ]'
+    requires:
+      vars: [REPO]
+
+  # https://docs.github.com/en/github-cli/github-cli/quickstart#prerequisites
+  auth:
+    cmds:
+      - gh auth login
+    status:
+      - gh auth status -a
+    preconditions:
+      - command -v gh
+    internal: true

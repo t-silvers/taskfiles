@@ -1,0 +1,13 @@
+version: '3'
+
+vars:
+  PATHS: '{{.PATHS | default "."}}'
+
+tasks:
+  doctor: yamllint --version
+
+  lint:
+    aliases: [default]
+    desc: Lint YAML files with yamllint
+    cmds:
+      - yamllint -s {{if .CONFIG}}-c '{{.CONFIG}}' {{end}}{{.FLAGS}} {{.PATHS}}

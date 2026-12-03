@@ -1,0 +1,13 @@
+version: '3'
+
+vars:
+  PATHS: '{{.PATHS | default "."}}'
+
+tasks:
+  doctor: zizmor --version
+
+  audit:
+    aliases: [default, lint]
+    desc: Audit GitHub Actions workflows with zizmor
+    cmds:
+      - zizmor {{.FLAGS}} {{.PATHS}}

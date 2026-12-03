@@ -1,0 +1,33 @@
+version: '3'
+
+includes:
+  langs: ./taskfiles/langs
+  shell: ./taskfiles/shell
+  tools: ./taskfiles/tools
+
+tasks:
+  default: task --list
+
+  check:
+    desc: Run full offline check suite
+    cmds:
+      - task: lint
+
+  doctor:
+    desc: Check project setup
+    cmds:
+      - for: [biome, check-jsonschema, task, uv]
+        task: tools:{{.ITEM}}:doctor
+
+  format:
+    desc: Format tracked files
+    cmds:
+      - task: tools:biome:format
+      - task: tools:mise:fmt
+
+  lint:
+    desc: Lint tracked files and Taskfile schemas
+    cmds:
+      - task: tools:biome:ci
+      - task: tools:check-jsonschema:check:taskfiles
+      - task: tools:mise:lint

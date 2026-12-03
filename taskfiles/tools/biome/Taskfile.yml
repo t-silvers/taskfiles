@@ -1,0 +1,14 @@
+version: '3'
+
+tasks:
+  doctor: biome version
+
+  ci:
+    desc: Lint tracked files
+    cmds:
+      - biome ci .
+
+  format:
+    desc: Format tracked files
+    cmds:
+      - biome format --write .

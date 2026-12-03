@@ -1,0 +1,10 @@
+version: '3'
+
+tasks:
+  # https://taskfile.dev/docs/installation#verify-installation
+  doctor: task --version
+
+  clear-cache:
+    desc: Clear the remote cache.
+    cmds:
+      - task --clear-cache

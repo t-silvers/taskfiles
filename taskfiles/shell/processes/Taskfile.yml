@@ -1,0 +1,17 @@
+version: '3'
+
+tasks:
+  status:
+    desc: List running processes for USER (optionally filtered by PATTERN)
+    cmds:
+      - |
+        ps -u '{{.USER}}' -o pid,ppid,rss,etime,command{{if .PATTERN}} |
+          grep -E '{{.PATTERN}}' |
+          grep -Ev 'grep|PATTERN=' ||
+          echo 'ZERO_STRAY_PROCS'{{end}}
+
+  status:dev:
+    desc: List running dev and test runner processes for USER
+    cmds:
+      - task: status
+        vars: { PATTERN: '(^|/| )(pytest|uv|ruff|ty|biome|node)( |$)' }

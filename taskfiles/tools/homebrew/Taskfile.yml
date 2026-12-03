@@ -1,0 +1,19 @@
+version: '3'
+
+tasks:
+  doctor: brew doctor -q
+
+  bundle:dump:
+    desc: Dump installed Homebrew packages into a Brewfile
+    cmds:
+      - brew bundle dump --file='{{.FILE | default "-"}}' --force {{.FLAGS}}
+
+  bundle:check:
+    desc: Check whether Brewfile dependencies are installed
+    cmds:
+      - brew bundle check
+
+  bundle:install:
+    desc: Install Brewfile dependencies
+    cmds:
+      - brew bundle install

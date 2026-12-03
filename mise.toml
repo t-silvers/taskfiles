@@ -1,0 +1,13 @@
+min_version = "2026.9.7"
+
+[tools]
+biome = "2.6.9"
+"pypi:check-jsonschema" = "0.40.0"
+task = "3.55.0"
+uv = "0.13.10"
+
+[settings]
+experimental = true
+
+[settings.pypi]
+uvx = true

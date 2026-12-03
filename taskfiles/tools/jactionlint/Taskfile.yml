@@ -1,0 +1,10 @@
+version: '3'
+
+tasks:
+  doctor: jactionlint --version
+
+  lint:
+    aliases: [default]
+    desc: Lint GitHub Actions workflows and Dependabot configs
+    cmds:
+      - jactionlint {{.FLAGS}} {{.FILES}}

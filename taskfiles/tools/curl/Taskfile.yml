@@ -1,0 +1,11 @@
+version: '3'
+
+tasks:
+  doctor: curl --version
+
+  download:
+    desc: Download URL to OUT (or stdout if unset)
+    cmds:
+      - curl -fsSL {{.FLAGS}}{{if .OUT}} -o '{{.OUT}}'{{end}} '{{.URL}}'
+    requires:
+      vars: [URL]
