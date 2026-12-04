@@ -13,8 +13,10 @@ vars:
   TASKFILES: https://raw.githubusercontent.com/t-silvers/taskfiles/<commit-sha>/taskfiles
 
 includes:
-  biome: '{{.TASKFILES}}/tools/biome/Taskfile.yml'
-  mise:
-    taskfile: '{{.TASKFILES}}/tools/mise/Taskfile.yml'
+  format-lint:
+    taskfile: '{{.TASKFILES}}/presets/format-lint/Taskfile.yml'
+    internal: true
+  openspec:
+    taskfile: '{{.TASKFILES}}/tools/openspec/Taskfile.yml'
     internal: true
 ```

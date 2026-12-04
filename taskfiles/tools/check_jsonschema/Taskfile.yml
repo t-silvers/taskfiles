@@ -1,12 +1,10 @@
 version: '3'
 
-vars:
-  TASKFILE_GLOB: '{{.TASKFILE_GLOB | default "**/Taskfile*.yml"}}'
-
 tasks:
   default:
     aliases: [check]
     desc: Check JSON and YAML files against a JSON Schema
+    run: always
     shopt: [globstar]
     cmds:
       - check-jsonschema -v --builtin-schema {{.SCHEMA}} {{.FILES}}
@@ -15,11 +13,32 @@ tasks:
 
   doctor: check-jsonschema --version
 
-  check:taskfiles:
-    desc: Check Taskfiles against Taskfile schema
+  check:dependabot:
+    desc: Check Dependabot configuration against Dependabot schema
+    run: always
     cmds:
       - task: check
-        vars: { FILES: '{{.TASKFILE_GLOB}}', SCHEMA: vendor.taskfile }
+        vars:
+          FILES: '{{.DEPENDABOT_FILES | default ".github/dependabot.yml"}}'
+          SCHEMA: vendor.dependabot
+
+  check:renovate:
+    desc: Check Renovate configuration against Renovate schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.RENOVATE_FILES | default "renovate.json"}}'
+          SCHEMA: vendor.renovate
+
+  check:taskfiles:
+    desc: Check Taskfiles against Taskfile schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.TASKFILE_GLOB | default "**/Taskfile*.yml"}}'
+          SCHEMA: vendor.taskfile
 
         # How do I clear the cache?
         #

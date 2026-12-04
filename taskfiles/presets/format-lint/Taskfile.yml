@@ -1,0 +1,63 @@
+version: '3'
+
+includes:
+  biome: ../../tools/biome/Taskfile.yml
+  check-jsonschema: ../../tools/check_jsonschema/Taskfile.yml
+  mise: ../../tools/mise/Taskfile.yml
+
+tasks:
+  format:
+    desc: Format tracked files and mise.toml
+    cmds:
+      - task: biome:format
+      - task: mise:fmt
+
+  lint:
+    desc: Lint tracked files, mise.toml, and Taskfile, Renovate, and Dependabot schemas
+    deps:
+      - biome:ci
+      - mise:lint
+      - task: lint:taskfiles
+        vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB}}' }
+      - task: lint:renovate
+        vars: { RENOVATE_FILES: '{{.RENOVATE_FILES}}' }
+      - task: lint:dependabot
+        vars: { DEPENDABOT_FILES: '{{.DEPENDABOT_FILES}}' }
+
+  lint:taskfiles:
+    internal: true
+    cmds:
+      - task: check-jsonschema:check:taskfiles
+        vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB | default "Taskfile.yml"}}' }
+
+  lint:renovate:
+    internal: true
+    vars:
+      DETECTED:
+        sh: |
+          {{- if not (.RENOVATE_FILES | default "" | trim)}}
+          for f in renovate.json .github/renovate.json; do
+            if [ -f "$f" ]; then echo "$f"; fi
+          done
+          {{- end}}
+      FILES: '{{.RENOVATE_FILES | default "" | trim | default .DETECTED}}'
+    cmds:
+      - for: { var: FILES }
+        task: check-jsonschema:check:renovate
+        vars: { RENOVATE_FILES: '{{.ITEM}}' }
+
+  lint:dependabot:
+    internal: true
+    vars:
+      DETECTED:
+        sh: |
+          {{- if not (.DEPENDABOT_FILES | default "" | trim)}}
+          for f in .github/dependabot.yml .github/dependabot.yaml; do
+            if [ -f "$f" ]; then echo "$f"; fi
+          done
+          {{- end}}
+      FILES: '{{.DEPENDABOT_FILES | default "" | trim | default .DETECTED}}'
+    cmds:
+      - for: { var: FILES }
+        task: check-jsonschema:check:dependabot
+        vars: { DEPENDABOT_FILES: '{{.ITEM}}' }
