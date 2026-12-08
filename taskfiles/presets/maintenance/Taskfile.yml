@@ -1,0 +1,18 @@
+version: '3'
+
+tasks:
+  caches:prune:
+    desc: Prune unused caches across installed developer tools
+    cmds:
+      - task: :ref:mise:cache:prune
+        if: command -v mise >/dev/null 2>&1
+      - task: :ref:uv:cache:prune
+        if: command -v uv >/dev/null 2>&1
+      - task: :ref:task:clear-cache
+        if: command -v task >/dev/null 2>&1
+
+  brew:cleanup:
+    desc: Preview and remove stale Homebrew versions and downloads
+    platforms: [darwin]
+    cmds:
+      - task: :ref:brew:cleanup

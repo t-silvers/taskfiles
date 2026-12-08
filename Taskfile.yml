@@ -1,0 +1,122 @@
+version: '3'
+
+includes:
+  langs:python: ./taskfiles/langs/python
+  presets:format-lint: ./taskfiles/presets/format-lint
+  presets:hpc: ./taskfiles/presets/hpc
+  presets:maintenance: ./taskfiles/presets/maintenance
+  presets:workflows: ./taskfiles/presets/workflows
+  shell:files: ./taskfiles/shell/files
+  shell:processes: ./taskfiles/shell/processes
+  tools: ./taskfiles/tools
+
+tasks:
+  # Validated cross-module reference contract: sibling modules call ONLY `:ref:*`
+  # defined here, never reaching directly into `:tools:*` or sibling namespaces.
+
+  ref:biome:ci:
+    internal: true
+    cmds:
+      - task: tools:biome:ci
+
+  ref:biome:format:
+    internal: true
+    cmds:
+      - task: tools:biome:format
+
+  ref:brew:cleanup:
+    internal: true
+    cmds:
+      - task: tools:brew:cleanup
+
+  ref:check-jsonschema:dependabot:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:dependabot
+        vars: { DEPENDABOT_FILES: '{{.DEPENDABOT_FILES}}' }
+
+  ref:check-jsonschema:renovate:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:renovate
+        vars: { RENOVATE_FILES: '{{.RENOVATE_FILES}}' }
+
+  ref:check-jsonschema:taskfiles:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:taskfiles
+        vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB}}' }
+
+  ref:jactionlint:lint:
+    internal: true
+    cmds:
+      - task: tools:jactionlint:lint
+
+  ref:kerberos:status:
+    internal: true
+    cmds:
+      - task: tools:kerberos:status
+
+  ref:kerberos:ticket:
+    internal: true
+    cmds:
+      - task: tools:kerberos:ticket
+        vars: { PRINCIPAL: '{{.PRINCIPAL}}' }
+
+  ref:mise:cache:prune:
+    internal: true
+    cmds:
+      - task: tools:mise:cache:prune
+
+  ref:mise:format:
+    internal: true
+    cmds:
+      - task: tools:mise:format
+
+  ref:mise:lint:
+    internal: true
+    cmds:
+      - task: tools:mise:lint
+
+  ref:ruff:format:
+    internal: true
+    cmds:
+      - task: tools:ruff:format
+
+  ref:ruff:lint:
+    internal: true
+    cmds:
+      - task: tools:ruff:lint
+
+  ref:slurm:validate:
+    internal: true
+    cmds:
+      - task: tools:slurm:validate
+        vars: { FILE: '{{.FILE}}' }
+
+  ref:ssh:login:
+    internal: true
+    cmds:
+      - task: tools:ssh:login
+        vars: { HOST: '{{.HOST}}' }
+
+  ref:task:clear-cache:
+    internal: true
+    cmds:
+      - task: tools:task:clear-cache
+
+  ref:ty:check:
+    internal: true
+    cmds:
+      - task: tools:ty:check
+
+  ref:uv:cache:prune:
+    internal: true
+    cmds:
+      - task: tools:uv:cache:prune
+
+  ref:zizmor:audit:
+    internal: true
+    cmds:
+      - task: tools:zizmor:audit
+        vars: { FLAGS: '{{.FLAGS}}' }

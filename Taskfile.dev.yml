@@ -1,0 +1,48 @@
+version: '3'
+
+includes:
+  catalog:
+    taskfile: ./Taskfile.yml
+    flatten: true
+
+tasks:
+  default: task -t Taskfile.dev.yml --list
+
+  format:
+    desc: Format tracked files, shell scripts, Bats tests, and mise.toml
+    cmds:
+      - task: presets:format-lint:format
+      - task: tools:shfmt:format
+        vars: { FILES: scripts/*.sh }
+      - task: tools:shfmt:format
+        vars: { FLAGS: -ln bats, FILES: tests/*.bats }
+
+  lint:
+    desc: Lint tracked files, schemas, shell scripts, Bats tests, and mise.toml
+    cmds:
+      - task: presets:format-lint:lint
+        vars: { TASKFILE_GLOB: '**/Taskfile*.yml' }
+      - task: tools:shellcheck:lint
+        vars: { FILES: scripts/*.sh tests/*.bats }
+      - task: tools:shfmt:lint
+        vars: { FILES: scripts/*.sh }
+      - task: tools:shfmt:lint
+        vars: { FLAGS: -ln bats, FILES: tests/*.bats }
+      - python3 -B -c 'import ast, sys; [ast.parse(open(p, "rb").read(), filename=p) for p in sys.argv[1:]]' scripts/*.py
+
+  doctor:
+    desc: Check project setup
+    cmds:
+      - for: [bats, biome, check-jsonschema, shellcheck, shfmt, task, uv]
+        task: tools:{{.ITEM}}:doctor
+
+  test:
+    desc: Run offline Bats catalog, guardrail, and helper-script tests
+    cmds:
+      - task: tools:bats:test
+
+  check:
+    desc: Run full offline check suite
+    cmds:
+      - task: lint
+      - task: test

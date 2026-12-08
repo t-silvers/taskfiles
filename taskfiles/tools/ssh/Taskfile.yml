@@ -1,0 +1,19 @@
+version: '3'
+
+tasks:
+  doctor: ssh -V
+
+  login:
+    desc: Open SSH to HOST using existing SSH configuration
+    interactive: true
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh -- {{.HOST | shellQuote}}
+
+  config:check:
+    desc: Print resolved SSH configuration for HOST
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh -G -- {{.HOST | shellQuote}}

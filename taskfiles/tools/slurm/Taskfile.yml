@@ -1,0 +1,36 @@
+version: '3'
+
+tasks:
+  doctor: sbatch --version
+
+  validate:
+    desc: Ask Slurm to validate FILE and estimate scheduling without submitting
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f {{.FILE | shellQuote}}
+        msg: 'Script {{.FILE}} not found'
+    cmds:
+      - sbatch --test-only -- {{.FILE | shellQuote}} {{.CLI_ARGS}}
+
+  submit:
+    desc: Submit FILE to Slurm and print its job ID
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f {{.FILE | shellQuote}}
+        msg: 'Script {{.FILE}} not found'
+    cmds:
+      - sbatch --parsable -- {{.FILE | shellQuote}} {{.CLI_ARGS}}
+
+  status:
+    desc: Show JOB_ID accounting states and exit codes
+    requires:
+      vars: [JOB_ID]
+    cmds:
+      - sacct --jobs={{.JOB_ID | shellQuote}} --format=JobID,JobName,State,ExitCode --parsable2
+
+  queue:
+    desc: List active Slurm jobs for the current user
+    cmds:
+      - squeue --me

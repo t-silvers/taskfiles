@@ -1,0 +1,12 @@
+version: '3'
+
+tasks:
+  lint:
+    desc: Lint and audit GitHub Actions workflows
+    preconditions:
+      - sh: test -d .github/workflows
+        msg: No .github/workflows directory found
+    cmds:
+      - task: :ref:jactionlint:lint
+      - task: :ref:zizmor:audit
+        vars: { FLAGS: --offline }

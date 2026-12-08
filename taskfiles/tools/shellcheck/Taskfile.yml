@@ -1,0 +1,12 @@
+version: '3'
+
+tasks:
+  doctor: shellcheck --version
+
+  lint:
+    desc: Lint shell and Bats files with ShellCheck
+    aliases: [default]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shellcheck {{.FLAGS}} {{.FILES}}

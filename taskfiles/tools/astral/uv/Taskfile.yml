@@ -4,3 +4,13 @@ tasks:
   doctor: uv self version
 
   run: uv run {{.CLI_ARGS}}
+
+  cache:dir:
+    desc: Print the uv cache directory
+    cmds:
+      - uv cache dir
+
+  cache:prune:
+    desc: Prune unreachable entries from the uv cache
+    cmds:
+      - uv cache prune

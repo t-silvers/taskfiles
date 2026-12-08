@@ -1,0 +1,35 @@
+version: '3'
+
+tasks:
+  ticket:
+    desc: Request a Kerberos ticket for PRINCIPAL
+    requires:
+      vars: [PRINCIPAL]
+    cmds:
+      - task: :ref:kerberos:ticket
+        vars: { PRINCIPAL: '{{.PRINCIPAL}}' }
+
+  status:
+    desc: Display the current Kerberos ticket cache
+    cmds:
+      - task: :ref:kerberos:status
+
+  login:
+    desc: Open SSH to HOST using existing SSH configuration
+    requires:
+      vars: [HOST]
+    cmds:
+      - task: :ref:ssh:login
+        vars: { HOST: '{{.HOST}}' }
+
+  job:check:
+    desc: Syntax-check a Slurm script locally, then validate it with sbatch --test-only
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f {{.FILE | shellQuote}}
+        msg: 'Script {{.FILE}} not found'
+    cmds:
+      - bash -n -- {{.FILE | shellQuote}}
+      - task: :ref:slurm:validate
+        vars: { FILE: '{{.FILE}}' }

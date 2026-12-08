@@ -17,3 +17,15 @@ tasks:
     desc: Install Brewfile dependencies
     cmds:
       - brew bundle install
+
+  cleanup:dry-run:
+    desc: Preview stale Homebrew versions and downloads without deleting anything
+    cmds:
+      - brew cleanup --dry-run
+
+  cleanup:
+    desc: Remove stale Homebrew versions and downloads
+    prompt: Run brew cleanup to remove stale versions and downloads?
+    deps: [cleanup:dry-run]
+    cmds:
+      - brew cleanup

@@ -1,4 +1,15 @@
 version: '3'
 
 tasks:
-  doctor: python -V
+  doctor: python3 --version
+
+  format:
+    desc: Format Python files with Ruff
+    cmds:
+      - task: :ref:ruff:format
+
+  lint:
+    desc: Lint and type-check Python files with Ruff and ty
+    cmds:
+      - task: :ref:ruff:lint
+      - task: :ref:ty:check

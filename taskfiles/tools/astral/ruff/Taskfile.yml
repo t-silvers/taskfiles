@@ -1,13 +1,15 @@
 version: '3'
 
 tasks:
+  doctor: ruff --version
+
   format:
     desc: Format Python files with Ruff
     cmds:
       - ruff format .
 
   lint:
-    desc: Lint Python files
+    desc: Lint Python files with Ruff
     cmds:
       - ruff check .
       - ruff format --check .

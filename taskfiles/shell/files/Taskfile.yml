@@ -1,0 +1,43 @@
+version: '3'
+
+vars:
+  SCRIPTS: '{{joinPath .TASKFILE_DIR "../../../scripts"}}'
+
+tasks:
+  checksum:
+    desc: Verify FILE against an expected SHA-256 hex digest
+    requires:
+      vars: [FILE, SHA256]
+    cmds:
+      - '{{.SCRIPTS | shellQuote}}/sha256-verify.sh {{.FILE | shellQuote}} {{.SHA256 | shellQuote}}'
+
+  compare:
+    desc: Print a sorted line-set comparison of FIRST and SECOND without modifying inputs
+    silent: true
+    vars:
+      OP: '{{.OP | default "difference"}}'
+    requires:
+      vars:
+        - FIRST
+        - SECOND
+        - name: OP
+          enum: [intersection, difference, only-first, only-second]
+    cmds:
+      - '{{.SCRIPTS | shellQuote}}/compare-lines.py -- {{.OP}} {{.FIRST | shellQuote}} {{.SECOND | shellQuote}}'
+
+  download-batch:
+    desc: Atomically download HTTP(S) URLs listed in FILE into existing DIR without overwriting
+    requires:
+      vars: [FILE, DIR]
+    cmds:
+      - '{{.SCRIPTS | shellQuote}}/download-batch.py -- {{.FILE | shellQuote}} {{.DIR | shellQuote}}'
+
+  symlink:
+    desc: Create symlink at LINK pointing to SRC without replacing an existing path
+    requires:
+      vars: [LINK, SRC]
+    preconditions:
+      - sh: test ! -e {{.LINK | shellQuote}} && test ! -L {{.LINK | shellQuote}}
+        msg: 'Refusing to overwrite existing path: {{.LINK}}'
+    cmds:
+      - ln -s -- {{.SRC | shellQuote}} {{.LINK | shellQuote}}

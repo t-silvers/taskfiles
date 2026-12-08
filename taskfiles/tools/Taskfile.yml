@@ -11,9 +11,14 @@ includes:
   gh: ./github_cli
   git: ./git
   jactionlint: ./jactionlint
+  kerberos: ./kerberos
   mise: ./mise
   openspec: ./openspec
   ruff: ./astral/ruff
+  shellcheck: ./shellcheck
+  shfmt: ./shfmt
+  slurm: ./slurm
+  ssh: ./ssh
   task: ./task
   ty: ./astral/ty
   uv: ./astral/uv

@@ -1,22 +1,17 @@
 version: '3'
 
-includes:
-  biome: ../../tools/biome/Taskfile.yml
-  check-jsonschema: ../../tools/check_jsonschema/Taskfile.yml
-  mise: ../../tools/mise/Taskfile.yml
-
 tasks:
   format:
     desc: Format tracked files and mise.toml
     cmds:
-      - task: biome:format
-      - task: mise:fmt
+      - task: :ref:biome:format
+      - task: :ref:mise:format
 
   lint:
     desc: Lint tracked files, mise.toml, and Taskfile, Renovate, and Dependabot schemas
     deps:
-      - biome:ci
-      - mise:lint
+      - :ref:biome:ci
+      - :ref:mise:lint
       - task: lint:taskfiles
         vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB}}' }
       - task: lint:renovate
@@ -27,7 +22,7 @@ tasks:
   lint:taskfiles:
     internal: true
     cmds:
-      - task: check-jsonschema:check:taskfiles
+      - task: :ref:check-jsonschema:taskfiles
         vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB | default "Taskfile.yml"}}' }
 
   lint:renovate:
@@ -43,7 +38,7 @@ tasks:
       FILES: '{{.RENOVATE_FILES | default "" | trim | default .DETECTED}}'
     cmds:
       - for: { var: FILES }
-        task: check-jsonschema:check:renovate
+        task: :ref:check-jsonschema:renovate
         vars: { RENOVATE_FILES: '{{.ITEM}}' }
 
   lint:dependabot:
@@ -59,5 +54,5 @@ tasks:
       FILES: '{{.DEPENDABOT_FILES | default "" | trim | default .DETECTED}}'
     cmds:
       - for: { var: FILES }
-        task: check-jsonschema:check:dependabot
+        task: :ref:check-jsonschema:dependabot
         vars: { DEPENDABOT_FILES: '{{.ITEM}}' }

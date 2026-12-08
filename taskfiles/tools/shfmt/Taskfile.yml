@@ -1,0 +1,21 @@
+version: '3'
+
+vars:
+  INDENT: '{{.INDENT | default "2"}}'
+
+tasks:
+  doctor: shfmt --version
+
+  format:
+    desc: Format shell or Bats files with shfmt
+    requires:
+      vars: [FILES]
+    cmds:
+      - shfmt -w -i {{.INDENT}} -ci {{.FLAGS}} {{.FILES}}
+
+  lint:
+    desc: Check shell or Bats formatting with shfmt
+    requires:
+      vars: [FILES]
+    cmds:
+      - shfmt -d -i {{.INDENT}} -ci {{.FLAGS}} {{.FILES}}

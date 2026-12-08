@@ -1,0 +1,15 @@
+version: '3'
+
+tasks:
+  ticket:
+    desc: Request a Kerberos ticket for PRINCIPAL
+    interactive: true
+    requires:
+      vars: [PRINCIPAL]
+    cmds:
+      - kinit {{.PRINCIPAL | shellQuote}}
+
+  status:
+    desc: Display the current Kerberos ticket cache
+    cmds:
+      - klist
