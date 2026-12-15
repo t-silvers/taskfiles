@@ -1,0 +1,123 @@
+version: '3'
+
+tasks:
+  doctor: intltool-update --version
+
+  download:
+    desc: Download intltool source tarball for VERSION (default 0.51.0) from Launchpad to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.51.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "intltool-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://launchpad.net/intltool/trunk/{{.VERSION}}/+download/intltool-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, patch for Perl >= 5.26, and install intltool from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      PATCH_PERL526: '{{.PATCH_PERL526 | default "true"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: PATCH_PERL526
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v perl
+        msg: perl not found
+      - sh: test -f "{{.SOURCE}}/configure"
+        msg: intltool configure script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .PERL}}PERL={{.PERL | shellQuote}} {{end}}PATCH_PERL526="{{.PATCH_PERL526}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}" "{{.JOBS}}"'
+
+  install:homebrew:
+    desc: Install intltool via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} intltool
+
+  install:conda:
+    desc: Install conda-forge intltool (with Perl 5.26 patch and XML::Parser) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"intltool{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify all intltool CLI binaries on PATH report version
+    cmds:
+      - for:
+          [
+            intltool-extract,
+            intltool-merge,
+            intltool-prepare,
+            intltool-update,
+            intltoolize,
+          ]
+        cmd: out=$({{.ITEM}} --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify intltool-update, intltool-merge, and intltool-extract print CLI usage on PATH
+    cmds:
+      - out=$(intltool-update --help) && case "$out" in *--pot*) ;; *) false ;; esac
+      - out=$(intltool-merge --help) && case "$out" in *--desktop-style*--xml-style* | *--xml-style*--desktop-style*) ;; *) false ;; esac
+      - out=$(intltool-extract --help) && case "$out" in *--type*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline intltool string extraction and desktop translation merge smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all intltool version, help, and offline extraction/merge smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  extract:
+    desc: Extract translatable strings from FILE using intltool-extract TYPE (default gettext/ini)
+    vars:
+      TYPE: '{{.TYPE | default "gettext/ini"}}'
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input file {{.FILE}} not found
+    cmds:
+      - intltool-extract --type="{{.TYPE}}" {{if eq (.LOCAL | default "") "true"}}--local {{end}}{{.FLAGS}} "{{.FILE}}"
+
+  merge:
+    desc: Merge gettext translations from PO_DIR into INFILE and write OUTFILE via intltool-merge
+    vars:
+      STYLE: '{{.STYLE | default "desktop"}}'
+    requires:
+      vars:
+        - INFILE
+        - OUTFILE
+        - PO_DIR
+        - name: STYLE
+          enum: [desktop, xml, keys, rfc822deb, quoted, quotedxml]
+    preconditions:
+      - sh: test -d "{{.PO_DIR}}"
+        msg: PO directory {{.PO_DIR}} not found
+      - sh: test -f "{{.INFILE}}"
+        msg: Input template file {{.INFILE}} not found
+      - sh: test -d "{{.OUTFILE | clean | dir}}"
+        msg: Create output directory {{.OUTFILE | clean | dir}} first
+    cmds:
+      - intltool-merge --{{.STYLE}}-style --utf8 {{.FLAGS}} "{{.PO_DIR}}" "{{.INFILE}}" "{{.OUTFILE}}"

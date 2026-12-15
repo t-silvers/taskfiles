@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: asciinema --version
+
+  download:
+    desc: Download prebuilt asciinema binary for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.2.1"}}'
+      DEFAULT_ARCH: '{{if eq ARCH "arm64"}}aarch64{{else if eq ARCH "amd64"}}x86_64{{else}}{{ARCH}}{{end}}'
+      DEFAULT_TARGET: '{{if eq OS "darwin"}}{{.DEFAULT_ARCH}}-apple-darwin{{else}}{{.DEFAULT_ARCH}}-unknown-{{OS}}-gnu{{end}}'
+      TARGET: '{{.TARGET | default .DEFAULT_TARGET}}'
+      OUTPUT: '{{.OUTPUT | default (printf "asciinema-%s-%s" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/asciinema/asciinema/releases/download/v{{.VERSION}}/asciinema-{{.TARGET}}
+
+  install:prebuilt:
+    desc: Install downloaded asciinema BINARY into new PREFIX
+    requires:
+      vars: [BINARY, PREFIX]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: asciinema
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.BINARY}}'
+
+  install:cargo:
+    desc: Install asciinema via cargo (optional PREFIX and VERSION, or GIT with optional TAG)
+    preconditions:
+      - sh: command -v cargo
+        msg: Cargo is required to install asciinema from source
+      - sh: '{{if .PREFIX}}test -z "${DESTDIR:-}"{{else}}true{{end}}'
+        msg: Unset DESTDIR before installing asciinema into {{.PREFIX | default ""}}
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install --locked {{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{if .GIT}}--git "{{.GIT}}" {{if .TAG}}--tag "{{.TAG}}" {{end}}{{else}}asciinema {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{end}}{{.FLAGS}}
+
+  install:homebrew:
+    desc: Install asciinema via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install asciinema
+    cmds:
+      - brew install {{.FLAGS}} asciinema
+
+  test:version:
+    desc: Verify asciinema version output on PATH
+    cmds:
+      - out=$(asciinema --version) && case "$out" in asciinema*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify asciinema rec and session CLI help output on PATH
+    cmds:
+      - out=$(asciinema rec -h) && test -n "$out"
+      - out=$(asciinema session -h) && test -n "$out"
+
+  test:convert:
+    desc: Verify offline asciicast-to-text conversion via asciinema on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-convert.sh"'
+
+  test:
+    desc: Run all asciinema version, CLI help, and offline conversion smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:convert
+
+  rec:
+    desc: Record a terminal session to OUTPUT .cast file
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - asciinema rec {{if .COMMAND}}-c {{.COMMAND | shellQuote}} {{end}}{{if .TITLE}}-t {{.TITLE | shellQuote}} {{end}}{{if .IDLE_LIMIT}}-i "{{.IDLE_LIMIT}}" {{end}}{{.FLAGS}} -- "{{.OUTPUT}}"
+
+  session:
+    desc: Run an asciinema session with file recording and/or local or remote streaming
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if or .OUTPUT .STREAM_LOCAL .STREAM_REMOTE .FLAGS}}true{{else}}false{{end}}'
+        msg: Set at least one of OUTPUT, STREAM_LOCAL, STREAM_REMOTE, or FLAGS
+    cmds:
+      - asciinema session {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .STREAM_LOCAL}}{{if eq .STREAM_LOCAL "true"}}-l {{else}}-l "{{.STREAM_LOCAL}}" {{end}}{{end}}{{if .STREAM_REMOTE}}{{if eq .STREAM_REMOTE "true"}}-r {{else}}-r "{{.STREAM_REMOTE}}" {{end}}{{end}}{{if .COMMAND}}-c {{.COMMAND | shellQuote}} {{end}}{{if .TITLE}}-t {{.TITLE | shellQuote}} {{end}}{{.FLAGS}}
+
+  play:
+    desc: Replay an asciicast recording from INPUT (path, URL, or - for stdin)
+    requires:
+      vars: [INPUT]
+    cmds:
+      - asciinema play {{if .SPEED}}-s "{{.SPEED}}" {{end}}{{if .IDLE_LIMIT}}-i "{{.IDLE_LIMIT}}" {{end}}{{.FLAGS}} -- "{{.INPUT}}"
+
+  convert:
+    desc: Convert asciicast INPUT to OUTPUT (format inferred from extension or set via FORMAT)
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: '{{if and .OUTPUT (ne .OUTPUT "-")}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - asciinema convert {{if .FORMAT}}-f "{{.FORMAT}}" {{end}}{{.FLAGS}} -- "{{.INPUT}}" "{{.OUTPUT}}"
+
+  upload:
+    desc: Upload asciicast recording FILE to an asciinema server
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Recording file {{.FILE}} not found
+    cmds:
+      - asciinema upload {{if .TITLE}}-t {{.TITLE | shellQuote}} {{end}}{{if .SERVER_URL}}--server-url "{{.SERVER_URL}}" {{end}}{{.FLAGS}} -- "{{.FILE}}"
+
+  auth:
+    desc: Authenticate local asciinema CLI with an asciinema server account
+    cmds:
+      - asciinema auth {{if .SERVER_URL}}--server-url "{{.SERVER_URL}}" {{end}}{{.FLAGS}}

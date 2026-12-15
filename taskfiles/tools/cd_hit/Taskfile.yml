@@ -1,0 +1,125 @@
+version: '3'
+
+tasks:
+  doctor: command -v cd-hit && command -v cd-hit-est && out=$(cd-hit -h || true) && case "$out" in *"CD-HIT version"*) ;; *) false ;; esac
+
+  download:
+    desc: Download weizhongli/cdhit source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.8.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "cdhit-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/weizhongli/cdhit/archive/refs/tags/V{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install CD-HIT binaries and Perl helpers from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/cdhit.c++"
+        msg: CD-HIT source (Makefile and cdhit.c++) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - AUXTOOLS="{{.AUXTOOLS}}" {{if .CC}}CC={{.CC | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}MAX_SEQ="{{.MAX_SEQ}}" OPENMP="{{.OPENMP}}" ZLIB="{{.ZLIB}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda cd-hit into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"cd-hit{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify core CD-HIT binaries on PATH print version banners
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-help.sh"'
+
+  test:smoke:
+    desc: Run functional protein (cd-hit) and nucleotide (cd-hit-est) clustering smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all CD-HIT verification tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  cluster:protein:
+    desc: Cluster protein FASTA INPUT into representative OUTPUT (and OUTPUT.clstr) via cd-hit
+    vars:
+      IDENTITY: '{{.IDENTITY | default "0.9"}}'
+      MEMORY: '{{.MEMORY | default "800"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input protein FASTA {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - cd-hit -i "{{.INPUT}}" -o "{{.OUTPUT}}" -c "{{.IDENTITY}}" {{if .WORD_SIZE}}-n "{{.WORD_SIZE}}" {{end}}-M "{{.MEMORY}}" -T "{{.THREADS}}" {{.FLAGS}}
+
+  cluster:nucleotide:
+    desc: Cluster nucleotide FASTA INPUT into representative OUTPUT (and OUTPUT.clstr) via cd-hit-est
+    vars:
+      IDENTITY: '{{.IDENTITY | default "0.95"}}'
+      MEMORY: '{{.MEMORY | default "800"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input nucleotide FASTA {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - cd-hit-est -i "{{.INPUT}}" -o "{{.OUTPUT}}" -c "{{.IDENTITY}}" {{if .WORD_SIZE}}-n "{{.WORD_SIZE}}" {{end}}-M "{{.MEMORY}}" -T "{{.THREADS}}" {{.FLAGS}}
+
+  cluster:2d:
+    desc: Compare and cluster protein FASTA INPUT2 against reference INPUT into OUTPUT via cd-hit-2d
+    vars:
+      IDENTITY: '{{.IDENTITY | default "0.9"}}'
+      MEMORY: '{{.MEMORY | default "800"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INPUT, INPUT2, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Reference protein FASTA {{.INPUT}} not found
+      - sh: test -f "{{.INPUT2}}"
+        msg: Query protein FASTA {{.INPUT2}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - cd-hit-2d -i "{{.INPUT}}" -i2 "{{.INPUT2}}" -o "{{.OUTPUT}}" -c "{{.IDENTITY}}" {{if .WORD_SIZE}}-n "{{.WORD_SIZE}}" {{end}}-M "{{.MEMORY}}" -T "{{.THREADS}}" {{.FLAGS}}
+
+  cluster:est-2d:
+    desc: Compare and cluster nucleotide FASTA INPUT2 against reference INPUT into OUTPUT via cd-hit-est-2d
+    vars:
+      IDENTITY: '{{.IDENTITY | default "0.95"}}'
+      MEMORY: '{{.MEMORY | default "800"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INPUT, INPUT2, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Reference nucleotide FASTA {{.INPUT}} not found
+      - sh: test -f "{{.INPUT2}}"
+        msg: Query nucleotide FASTA {{.INPUT2}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - cd-hit-est-2d -i "{{.INPUT}}" -i2 "{{.INPUT2}}" -o "{{.OUTPUT}}" -c "{{.IDENTITY}}" {{if .WORD_SIZE}}-n "{{.WORD_SIZE}}" {{end}}-M "{{.MEMORY}}" -T "{{.THREADS}}" {{.FLAGS}}

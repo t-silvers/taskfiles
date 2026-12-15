@@ -1,0 +1,29 @@
+version: '3'
+
+tasks:
+  from-urls:
+    aliases: [urls-to-bib]
+    desc: Generate deterministic URL-only BibTeX from INPUT (default urls.txt) to new OUTPUT (default references.bib)
+    summary: |
+      Reads UTF-8 (with optional BOM) text from INPUT containing one absolute
+      http:// or https:// URL per line, and writes deterministic @misc entries
+      keyed by SHA-256 hash (`url-<sha256>`) to OUTPUT.
+
+      Input format rules:
+        - Blank lines and lines starting with `#` are ignored.
+        - Leading/trailing whitespace is stripped; duplicate URLs are deduplicated and sorted.
+        - Credentials (`user:pass@`), TeX braces/backslashes, control chars, and unencoded
+          spaces/Unicode are rejected (percent-encode before running).
+
+      Clobber protection: `status:` skips early if OUTPUT already exists (including symlinks),
+      and the underlying helper also opens OUTPUT exclusively (`O_EXCL`).
+    vars:
+      INPUT: '{{.INPUT | default "urls.txt"}}'
+      OUTPUT: '{{.OUTPUT | default "references.bib"}}'
+    status:
+      - test -e "{{.OUTPUT | clean}}" || test -L "{{.OUTPUT | clean}}"
+    preconditions:
+      - sh: test -e "{{.OUTPUT | clean}}" || test -L "{{.OUTPUT | clean}}" || test -f "{{.INPUT}}"
+        msg: Input URL list {{.INPUT}} not found
+    cmds:
+      - '"{{.TASKFILE_DIR}}/urls-to-bib.py" --input="{{.INPUT}}" --output="{{.OUTPUT}}"'

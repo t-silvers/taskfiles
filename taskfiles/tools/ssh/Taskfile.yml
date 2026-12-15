@@ -1,0 +1,34 @@
+version: '3'
+
+tasks:
+  doctor: ssh -V
+
+  login:
+    desc: Open an interactive SSH session to HOST using existing SSH configuration (optional FLAGS)
+    interactive: true
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh {{.FLAGS}} -- "{{.HOST}}"
+
+  config:check:
+    desc: Print resolved SSH configuration for HOST via ssh -G (optional FLAGS)
+    silent: true
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh -G {{.FLAGS}} -- "{{.HOST}}"
+
+  control:check:
+    desc: Check whether a multiplexed ControlMaster SSH connection is active for HOST
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh -O check -- "{{.HOST}}"
+
+  control:exit:
+    desc: Gracefully close an active multiplexed ControlMaster SSH connection for HOST
+    requires:
+      vars: [HOST]
+    cmds:
+      - ssh -O exit -- "{{.HOST}}"

@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: quast.py --version
+
+  download:
+    desc: Download ablab/quast release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "5.3.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "quast-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/ablab/quast/releases/download/quast_{{.VERSION}}/quast-{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install QUAST scripts and libraries from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/quast.py" && test -f "{{.SOURCE}}/metaquast.py" && test -d "{{.SOURCE}}/quast_libs"
+        msg: QUAST scripts or quast_libs not found in {{.SOURCE}}
+      - sh: case "{{.PREFIX}}" in *" "*) false ;; esac
+        msg: QUAST does not support spaces in PREFIX {{.PREFIX}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda quast into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"quast{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install QUAST, setuptools, and matplotlib via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}quast{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating QUAST venv
+      - sh: case "{{.PREFIX}}" in *" "*) false ;; esac
+        msg: QUAST does not support spaces in PREFIX {{.PREFIX}}
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: QUAST setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: setuptools matplotlib "{{.PACKAGE}}"
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify quast.py --version and metaquast.py --version report QUAST versions on PATH
+    cmds:
+      - out=$(quast.py --version) && case "$out" in "QUAST v"*) ;; *) false ;; esac
+      - out=$(metaquast.py --version) && case "$out" in "QUAST v"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify quast.py --help prints core assembly evaluation options on PATH
+    cmds:
+      - out=$(quast.py --help) && case "$out" in *--output-dir*--min-contig*--threads*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline de novo QUAST assembly evaluation smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run QUAST version, help, and offline assembly evaluation smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  evaluate:
+    desc: Evaluate genome assembly FASTA(s) CONTIGS (space-separated or after --) with quast.py
+    preconditions:
+      - sh: '{{if or .CONTIGS .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set CONTIGS or pass assembly FASTA path(s) after --
+      - sh: '{{if .OUT_DIR}}case "{{.OUT_DIR}}" in *" "*) false ;; esac{{else}}true{{end}}'
+        msg: QUAST does not support spaces in OUT_DIR {{.OUT_DIR | default ""}}
+      - sh: '{{if .OUT_DIR}}test -d "{{.OUT_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT_DIR parent directory {{.OUT_DIR | default "" | clean | dir}} first
+      - sh: '{{if .REFERENCE}}test -f "{{.REFERENCE}}"{{else}}true{{end}}'
+        msg: Reference genome {{.REFERENCE | default ""}} not found
+      - sh: '{{if .FEATURES}}case "{{.FEATURES}}" in *:*) true ;; *) test -f "{{.FEATURES}}" ;; esac{{else}}true{{end}}'
+        msg: Features file {{.FEATURES | default ""}} not found
+      - sh: '{{if .PE1}}test -f "{{.PE1}}"{{else}}true{{end}}'
+        msg: Forward reads file {{.PE1 | default ""}} not found
+      - sh: '{{if .PE2}}test -f "{{.PE2}}"{{else}}true{{end}}'
+        msg: Reverse reads file {{.PE2 | default ""}} not found
+    cmds:
+      - quast.py {{if .OUT_DIR}}-o "{{.OUT_DIR}}" {{end}}{{if .REFERENCE}}-r "{{.REFERENCE}}" {{end}}{{if .FEATURES}}-g "{{.FEATURES}}" {{end}}{{if .LABELS}}-l "{{.LABELS}}" {{end}}{{if .MIN_CONTIG}}--min-contig "{{.MIN_CONTIG}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .PE1}}-1 "{{.PE1}}" {{end}}{{if .PE2}}-2 "{{.PE2}}" {{end}}{{if eq (.LARGE | default "") "true"}}--large {{end}}{{if eq (.EUKARYOTE | default "") "true"}}--eukaryote {{end}}{{if eq (.FUNGUS | default "") "true"}}--fungus {{end}}{{if eq (.NO_PLOTS | default "") "true"}}--no-plots {{end}}{{if eq (.NO_HTML | default "") "true"}}--no-html {{end}}{{if eq (.NO_ICARUS | default "") "true"}}--no-icarus {{end}}{{.FLAGS}} {{.CONTIGS}} {{.CLI_ARGS}}
+
+  evaluate:meta:
+    desc: Evaluate metagenome assembly FASTA(s) CONTIGS (space-separated or after --) with metaquast.py
+    preconditions:
+      - sh: '{{if or .CONTIGS .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set CONTIGS or pass assembly FASTA path(s) after --
+      - sh: '{{if .OUT_DIR}}case "{{.OUT_DIR}}" in *" "*) false ;; esac{{else}}true{{end}}'
+        msg: QUAST does not support spaces in OUT_DIR {{.OUT_DIR | default ""}}
+      - sh: '{{if .OUT_DIR}}test -d "{{.OUT_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT_DIR parent directory {{.OUT_DIR | default "" | clean | dir}} first
+      - sh: '{{if .REFERENCES_LIST}}test -f "{{.REFERENCES_LIST}}"{{else}}true{{end}}'
+        msg: References list {{.REFERENCES_LIST | default ""}} not found
+      - sh: '{{if .FEATURES}}case "{{.FEATURES}}" in *:*) true ;; *) test -f "{{.FEATURES}}" ;; esac{{else}}true{{end}}'
+        msg: Features file {{.FEATURES | default ""}} not found
+    cmds:
+      - metaquast.py {{if .OUT_DIR}}-o "{{.OUT_DIR}}" {{end}}{{if .REFERENCES}}-r "{{.REFERENCES}}" {{end}}{{if .REFERENCES_LIST}}--references-list "{{.REFERENCES_LIST}}" {{end}}{{if .FEATURES}}-g "{{.FEATURES}}" {{end}}{{if .LABELS}}-l "{{.LABELS}}" {{end}}{{if .MIN_CONTIG}}--min-contig "{{.MIN_CONTIG}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if eq (.NO_PLOTS | default "") "true"}}--no-plots {{end}}{{if eq (.NO_HTML | default "") "true"}}--no-html {{end}}{{if eq (.NO_ICARUS | default "") "true"}}--no-icarus {{end}}{{.FLAGS}} {{.CONTIGS}} {{.CLI_ARGS}}

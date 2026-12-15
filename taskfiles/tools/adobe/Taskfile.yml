@@ -1,0 +1,26 @@
+version: '3'
+
+tasks:
+  reader:install:homebrew:
+    desc: Install Adobe Acrobat Reader on macOS via Homebrew Cask
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install adobe-acrobat-reader
+    cmds:
+      - brew install --cask {{.FLAGS}} adobe-acrobat-reader
+
+  reader:open-image:
+    desc: Open a manually downloaded Adobe Reader installer image FILE on macOS
+    platforms: [darwin]
+    summary: |
+      Download Adobe Acrobat Reader manually from https://get.adobe.com/reader/
+      and pass the downloaded .dmg or .pkg path as FILE. Opening the image
+      launches the interactive macOS installer and does not confirm installation.
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: 'Image file not found: {{.FILE}}'
+    cmds:
+      - open -- "{{.FILE}}"

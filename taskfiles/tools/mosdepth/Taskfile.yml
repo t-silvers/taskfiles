@@ -1,0 +1,116 @@
+version: '3'
+
+tasks:
+  doctor: mosdepth --version
+
+  download:
+    desc: Download prebuilt static Linux x86_64 brentp/mosdepth binary (set USE_D4=true for mosdepth_d4) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.3.15"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "mosdepth%s-%s" (eq (.USE_D4 | default "") "true" | ternary "_d4" "") .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/brentp/mosdepth/releases/download/v{{.VERSION}}/mosdepth{{if eq (.USE_D4 | default "") "true"}}_d4{{end}}
+
+  download:source:
+    desc: Download brentp/mosdepth source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.3.15"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "mosdepth-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/brentp/mosdepth/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install downloaded prebuilt mosdepth binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: mosdepth
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Compile and install mosdepth with Nim (--mm:refc; optional USE_D4=true) from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v nim
+        msg: nim compiler not found
+      - sh: '{{if eq (.SKIP_NIMBLE | default "") "true"}}true{{else}}command -v nimble{{end}}'
+        msg: nimble package manager not found (set SKIP_NIMBLE=true if Nim deps are pre-installed)
+      - sh: test -f "{{.SOURCE}}/mosdepth.nim" && test -f "{{.SOURCE}}/mosdepth.nimble"
+        msg: mosdepth source (mosdepth.nim and mosdepth.nimble) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - USE_D4="{{.USE_D4}}" SKIP_NIMBLE="{{.SKIP_NIMBLE}}" HTSLIB_LIB_DIR="{{.HTSLIB_LIB_DIR}}" HTSLIB_INCLUDE_DIR="{{.HTSLIB_INCLUDE_DIR}}" D4_LIB_DIR="{{.D4_LIB_DIR}}" D4_INCLUDE_DIR="{{.D4_INCLUDE_DIR}}" NIM_FLAGS="{{.NIM_FLAGS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda mosdepth (with htslib and static D4 support) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"mosdepth{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install mosdepth via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} mosdepth
+
+  test:version:
+    desc: Verify mosdepth --version reports a version string on PATH
+    cmds:
+      - out=$(mosdepth --version) && case "$out" in "mosdepth "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify mosdepth --help prints core coverage calculation flags on PATH
+    cmds:
+      - out=$(mosdepth --help) && case "$out" in *--by*--no-per-base*--fast-mode*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline BAM windowed-depth smoke test with mosdepth on PATH (requires samtools)
+    preconditions:
+      - sh: command -v samtools
+        msg: samtools not found (required to construct indexed synthetic BAM for mosdepth smoke test)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all mosdepth version, help, and BAM coverage smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Calculate BAM or CRAM coverage depth for INPUT into OUTPUT prefix
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .FASTA}}test -f "{{.FASTA}}"{{else}}true{{end}}'
+        msg: Reference FASTA file {{.FASTA | default ""}} not found
+      - sh: '{{if and (eq (.FAST_MODE | default "") "true") (eq (.FRAGMENT_MODE | default "") "true")}}false{{else}}true{{end}}'
+        msg: Set at most one of FAST_MODE=true or FRAGMENT_MODE=true
+      - sh: '{{if and .THRESHOLDS (not .BY)}}false{{else}}true{{end}}'
+        msg: THRESHOLDS requires BY (BED file or window size) to be set
+    cmds:
+      - mosdepth {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .CHROM}}--chrom "{{.CHROM}}" {{end}}{{if .BY}}--by "{{.BY}}" {{end}}{{if .FASTA}}--fasta "{{.FASTA}}" {{end}}{{if .FLAG}}--flag "{{.FLAG}}" {{end}}{{if .INCLUDE_FLAG}}--include-flag "{{.INCLUDE_FLAG}}" {{end}}{{if .QUANTIZE}}--quantize "{{.QUANTIZE}}" {{end}}{{if .MAPQ}}--mapq "{{.MAPQ}}" {{end}}{{if .MIN_FRAG_LEN}}--min-frag-len "{{.MIN_FRAG_LEN}}" {{end}}{{if .MAX_FRAG_LEN}}--max-frag-len "{{.MAX_FRAG_LEN}}" {{end}}{{if .THRESHOLDS}}--thresholds "{{.THRESHOLDS}}" {{end}}{{if .READ_GROUPS}}--read-groups "{{.READ_GROUPS}}" {{end}}{{if .EXCLUDE_TAG}}--exclude-tag "{{.EXCLUDE_TAG}}" {{end}}{{if eq (.NO_PER_BASE | default "") "true"}}--no-per-base {{end}}{{if eq (.FAST_MODE | default "") "true"}}--fast-mode {{end}}{{if eq (.FRAGMENT_MODE | default "") "true"}}--fragment-mode {{end}}{{if eq (.USE_MEDIAN | default "") "true"}}--use-median {{end}}{{if eq (.D4 | default "") "true"}}--d4 {{end}}{{.FLAGS}} "{{.OUTPUT}}" "{{.INPUT}}"

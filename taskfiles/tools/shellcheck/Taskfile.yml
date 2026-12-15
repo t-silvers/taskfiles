@@ -1,0 +1,89 @@
+version: '3'
+
+tasks:
+  doctor: shellcheck --version
+
+  download:
+    desc: Download koalaman/shellcheck prebuilt release archive for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.12.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s.%s" OS (eq ARCH "arm64" | ternary "aarch64" "x86_64"))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "shellcheck-v%s.%s.tar.xz" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/koalaman/shellcheck/releases/download/v{{.VERSION}}/shellcheck-v{{.VERSION}}.{{.TARGET}}.tar.xz
+
+  install:prebuilt:
+    desc: Install extracted ShellCheck binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: shellcheck
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/shellcheck'
+
+  install:homebrew:
+    desc: Install ShellCheck via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} shellcheck
+
+  install:macports:
+    desc: Install ShellCheck via MacPorts
+    preconditions:
+      - sh: command -v port
+        msg: port not found
+    cmds:
+      - port install {{.FLAGS}} shellcheck
+
+  test:version:
+    desc: Verify shellcheck --version reports a version string on PATH
+    cmds:
+      - 'out=$(shellcheck --version) && case "$out" in *"version: "[0-9]*) ;; *) false ;; esac'
+
+  test:help:
+    desc: Verify shellcheck --help prints core linting flags on PATH
+    cmds:
+      - out=$(shellcheck --help) && case "$out" in *--format*) ;; *) false ;; esac && case "$out" in *--shell*) ;; *) false ;; esac && case "$out" in *--severity*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline ShellCheck pass and SC2086 detection smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all ShellCheck version, help, and diagnostic smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  lint:
+    aliases: [default]
+    desc: Lint shell and Bats FILES with ShellCheck
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shellcheck {{if .DIALECT}}-s "{{.DIALECT}}" {{end}}{{if .SEVERITY}}-S "{{.SEVERITY}}" {{end}}{{if .FORMAT}}-f "{{.FORMAT}}" {{end}}{{if .EXCLUDE}}-e "{{.EXCLUDE}}" {{end}}{{if .ENABLE}}-o "{{.ENABLE}}" {{end}}{{if eq (.EXTERNAL_SOURCES | default "") "true"}}-x {{end}}{{if .SOURCE_PATH}}-P "{{.SOURCE_PATH}}" {{end}}{{.FLAGS}} {{.FILES}}
+
+  lint:diff:
+    desc: Print unified diff of auto-fixable ShellCheck suggestions for FILES
+    silent: true
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shellcheck -f diff {{if .DIALECT}}-s "{{.DIALECT}}" {{end}}{{if .SEVERITY}}-S "{{.SEVERITY}}" {{end}}{{if .EXCLUDE}}-e "{{.EXCLUDE}}" {{end}}{{if eq (.EXTERNAL_SOURCES | default "") "true"}}-x {{end}}{{if .SOURCE_PATH}}-P "{{.SOURCE_PATH}}" {{end}}{{.FLAGS}} {{.FILES}}
+
+  list-optional:
+    desc: List optional ShellCheck checks disabled by default
+    silent: true
+    cmds:
+      - shellcheck --list-optional

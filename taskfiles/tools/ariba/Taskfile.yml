@@ -1,0 +1,140 @@
+version: '3'
+
+tasks:
+  doctor: ariba version
+
+  download:
+    desc: Download sanger-pathogens/ariba source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.14.7"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ariba-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/sanger-pathogens/ariba/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:conda:
+    desc: Install ARIBA and external dependencies from Bioconda into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ariba{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install ARIBA via uv (requires nucmer, bowtie2, cd-hit-est, C/C++ compiler, zlib)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}ariba{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating ARIBA venv
+      - sh: command -v nucmer
+        msg: MUMmer (nucmer) must be on PATH before installing pymummer and ARIBA
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: ARIBA setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: setuptools "{{.PACKAGE}}"
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify ariba on PATH reports version and Python package health
+    cmds:
+      - 'out=$(ariba version) && case "$out" in *"ARIBA version:"*"Python packages OK: True"*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run ARIBA built-in end-to-end test dataset in a temporary directory
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run ARIBA version check and built-in end-to-end smoke test
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  getref:
+    desc: Download reference database DB (e.g. card, resfinder, ncbi) to OUTPREFIX
+    requires:
+      vars: [DB, OUTPREFIX]
+    preconditions:
+      - sh: test -d "{{.OUTPREFIX | clean | dir}}"
+        msg: Create output parent directory {{.OUTPREFIX | clean | dir}} first
+    cmds:
+      - ariba getref {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} "{{.DB}}" "{{.OUTPREFIX}}"
+
+  prepareref:
+    desc: Prepare reference FASTA and METADATA (or ALL_CODING) into new OUTDIR
+    requires:
+      vars: [FASTA, OUTDIR]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+      - sh: '{{if and .METADATA .ALL_CODING}}false{{else if .METADATA}}test -f "{{.METADATA}}"{{else}}test -n "{{.ALL_CODING}}"{{end}}'
+        msg: Provide either an existing METADATA TSV or ALL_CODING=yes|no (not both)
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: test ! -e "{{.OUTDIR}}" && test ! -L "{{.OUTDIR}}"
+        msg: Output directory {{.OUTDIR}} already exists
+    cmds:
+      - ariba prepareref -f "{{.FASTA}}" {{if .METADATA}}-m "{{.METADATA}}" {{else}}--all_coding "{{.ALL_CODING}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.OUTDIR}}"
+
+  pubmlst:species:
+    desc: List available PubMLST species supported by ARIBA
+    silent: true
+    cmds:
+      - ariba pubmlstspecies
+
+  pubmlst:get:
+    desc: Download PubMLST scheme for one SPECIES and prepare ARIBA database in new OUTDIR
+    requires:
+      vars: [OUTDIR, SPECIES]
+    preconditions:
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: test ! -e "{{.OUTDIR}}" && test ! -L "{{.OUTDIR}}"
+        msg: Output directory {{.OUTDIR}} already exists
+    cmds:
+      - ariba pubmlstget {{.FLAGS}} "{{.SPECIES}}" "{{.OUTDIR}}"
+
+  run:
+    desc: Run ARIBA local assembly on paired reads R1 and R2 against REF_DIR into new OUTDIR
+    requires:
+      vars: [OUTDIR, R1, R2, REF_DIR]
+    preconditions:
+      - sh: test -d "{{.REF_DIR}}"
+        msg: Prepared reference directory {{.REF_DIR}} not found
+      - sh: test -f "{{.R1}}"
+        msg: Forward reads FASTQ {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Reverse reads FASTQ {{.R2}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: test ! -e "{{.OUTDIR}}" && test ! -L "{{.OUTDIR}}"
+        msg: Output directory {{.OUTDIR}} already exists
+    cmds:
+      - ariba run {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.REF_DIR}}" "{{.R1}}" "{{.R2}}" "{{.OUTDIR}}"
+
+  summary:
+    desc: Summarise ARIBA report TSVs (via FOFN or paths after --) to OUTPREFIX
+    requires:
+      vars: [OUTPREFIX]
+    preconditions:
+      - sh: test -d "{{.OUTPREFIX | clean | dir}}"
+        msg: Create output parent directory {{.OUTPREFIX | clean | dir}} first
+      - sh: '{{if .FOFN}}test -f "{{.FOFN}}"{{else}}test -n "{{.CLI_ARGS}}"{{end}}'
+        msg: Provide an existing FOFN file or pass report TSV paths after --
+    cmds:
+      - ariba summary {{if .FOFN}}-f "{{.FOFN}}" {{end}}{{.FLAGS}} "{{.OUTPREFIX}}" {{.CLI_ARGS}}

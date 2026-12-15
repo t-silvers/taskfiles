@@ -1,0 +1,206 @@
+version: '3'
+
+tasks:
+  doctor: jq --version
+
+  download:
+    desc: Download jqlang/jq prebuilt release binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.8.2"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}macos-{{ARCH}}{{else if eq OS "windows"}}windows-{{ARCH}}.exe{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "jq-%s-%s" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - linux-amd64
+            - linux-arm64
+            - linux-armel
+            - linux-armhf
+            - linux-i386
+            - linux-ppc64el
+            - linux-riscv64
+            - linux-s390x
+            - macos-amd64
+            - macos-arm64
+            - windows-amd64.exe
+            - windows-arm64.exe
+            - windows-i386.exe
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/jqlang/jq/releases/download/jq-{{.VERSION}}/jq-{{.PLATFORM}}
+
+  download:source:
+    desc: Download jqlang/jq release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.8.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "jq-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/jqlang/jq/releases/download/jq-{{.VERSION}}/jq-{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install downloaded jq binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: jq
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Configure, compile, check, and install jq from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/configure"
+        msg: jq autotools configure script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '--with-oniguruma={{.ONIGURUMA | default "builtin"}} {{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          RUN_CHECK: '{{if or (eq .SKIP_CHECK "1") (eq (.SKIP_CHECK | default "" | lower) "true") (eq (.SKIP_CHECK | default "" | lower) "yes")}}false{{else}}true{{end}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install jq via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} jq
+
+  install:macports:
+    desc: Install jq via MacPorts
+    cmds:
+      - port install {{.FLAGS}} jq
+
+  install:conda:
+    desc: Install jq from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"jq{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify jq on PATH reports a jq version string
+    cmds:
+      - out=$(jq --version) && case "$out" in jq-[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline jq filtering, key sorting, compacting, and exit-status smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all jq version and smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  query:
+    desc: Apply jq FILTER (default '.') to FILE or stdin (optional RAW, COMPACT, SORT, EXIT_STATUS, FLAGS)
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - jq {{if eq (.RAW | default "") "true"}}-r {{end}}{{if eq (.COMPACT | default "") "true"}}-c {{end}}{{if eq (.SORT | default "") "true"}}-S {{end}}{{if eq (.EXIT_STATUS | default "") "true"}}-e {{end}}{{.FLAGS}} -- {{.FILTER | default "." | shellQuote}}{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  pretty:
+    desc: Pretty-print JSON from FILE or stdin via jq (optional SORT=true, INDENT, FLAGS)
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - jq {{if eq (.SORT | default "") "true"}}-S {{end}}{{if .INDENT}}--indent "{{.INDENT}}" {{end}}{{.FLAGS}} .{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  compact:
+    desc: Minify JSON from FILE or stdin into compact single-line output via jq -c (optional SORT=true, FLAGS)
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - jq -c {{if eq (.SORT | default "") "true"}}-S {{end}}{{.FLAGS}} .{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  keys:
+    desc: List object keys or array indices at optional FILTER path in FILE or stdin (optional RAW=true, UNSORTED=true, FLAGS)
+    silent: true
+    vars:
+      KEYS_EXPR: ({{.FILTER | default "."}}) | keys{{if eq (.UNSORTED | default "") "true"}}_unsorted{{end}}{{if eq (.RAW | default "") "true"}}[]{{end}}
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - jq {{if eq (.RAW | default "") "true"}}-r {{end}}{{.FLAGS}} -- {{.KEYS_EXPR | shellQuote}}{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  validate:
+    desc: Validate JSON syntax in FILE or stdin via jq empty (exits non-zero on invalid JSON)
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - jq empty {{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  get:
+    desc: Print literal top-level KEY from JSON object FILE (exits non-zero if absent; optional RAW=true, FLAGS)
+    silent: true
+    requires:
+      vars: [FILE, KEY]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input file {{.FILE}} not found
+    cmds:
+      - |
+        jq {{if eq (.RAW | default "") "true"}}-r {{end}}--arg key {{.KEY | shellQuote}} \
+          'if type == "object" and has($key) then .[$key] else ("missing key: " + $key + "\n" | halt_error(1)) end' \
+          {{.FLAGS}} -- "{{.FILE}}"
+
+  has:
+    desc: Check whether JSON object FILE has literal top-level KEY (prints true/false; exits non-zero if absent)
+    silent: true
+    requires:
+      vars: [FILE, KEY]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input file {{.FILE}} not found
+    cmds:
+      - jq -e --arg key {{.KEY | shellQuote}} 'type == "object" and has($key)' {{.FLAGS}} -- "{{.FILE}}"
+
+  has-value:
+    desc: Check whether literal top-level KEY in JSON object FILE equals string VALUE (exits non-zero otherwise)
+    silent: true
+    requires:
+      vars: [FILE, KEY, VALUE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input file {{.FILE}} not found
+    cmds:
+      - jq -e --arg key {{.KEY | shellQuote}} --arg val {{.VALUE | shellQuote}} 'type == "object" and has($key) and .[$key] == $val' {{.FLAGS}} -- "{{.FILE}}"
+
+  set:
+    desc: Set literal top-level KEY to string VALUE in regular JSON object FILE via atomic temp-file replacement
+    requires:
+      vars: [FILE, KEY, VALUE]
+    preconditions:
+      - sh: test -f "{{.FILE}}" && test ! -L "{{.FILE}}"
+        msg: FILE {{.FILE}} must be an existing regular file (not a symlink)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/set-key.sh" "{{.FILE}}" {{.KEY | shellQuote}} {{.VALUE | shellQuote}}'

@@ -1,0 +1,123 @@
+version: '3'
+
+tasks:
+  doctor: bbversion.sh
+
+  download:
+    desc: Download BBMap/BBTools release tarball for VERSION from SourceForge to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "40.07"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "BBMap_%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://sourceforge.net/projects/bbmap/files/BBMap_{{.VERSION}}.tar.gz/download
+
+  install:prebuilt:
+    desc: Install extracted BBTools (bbmap/) SOURCE tree into new PREFIX with bin/ symlinks
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bbduk.sh" && test -f "{{.SOURCE}}/bbmap.sh" && test -d "{{.SOURCE}}/current"
+        msg: BBTools tree (bbduk.sh, bbmap.sh, current/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda bbmap (BBTools) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bbmap{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify bbversion.sh executes via Java and prints a version
+    cmds:
+      - out=$(bbversion.sh) && test -n "$out"
+
+  test:help:
+    desc: Verify core BBTools wrapper scripts respond to --help
+    cmds:
+      - for: [bbduk.sh, bbmap.sh, bbmerge.sh, reformat.sh, stats.sh]
+        cmd: out=$({{.ITEM}} --help 2>&1) && test -n "$out"
+
+  test:smoke:
+    desc: Run JVM-backed FASTA smoke tests with reformat.sh, bbduk.sh, and stats.sh
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run BBTools version, help, and functional JVM smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  bbduk:
+    desc: Trim, filter, or decontaminate reads from IN to OUT with bbduk.sh
+    requires:
+      vars: [IN, OUT]
+    preconditions:
+      - sh: test -f "{{.IN}}"
+        msg: Input file {{.IN}} not found
+      - sh: '{{if .IN2}}test -f "{{.IN2}}"{{else}}true{{end}}'
+        msg: Paired input file {{.IN2 | default ""}} not found
+    cmds:
+      - bbduk.sh {{if .MEM}}-Xmx{{.MEM}} {{end}}in="{{.IN}}" {{if .IN2}}in2="{{.IN2}}" {{end}}out="{{.OUT}}" {{if .OUT2}}out2="{{.OUT2}}" {{end}}{{if .REF}}ref="{{.REF}}" {{end}}{{if .STATS}}stats="{{.STATS}}" {{end}}{{.FLAGS}}
+
+  bbmap:
+    desc: Align DNA or RNA reads IN to REF with bbmap.sh
+    requires:
+      vars: [IN, REF]
+    preconditions:
+      - sh: test -f "{{.IN}}"
+        msg: Input file {{.IN}} not found
+      - sh: '{{if .IN2}}test -f "{{.IN2}}"{{else}}true{{end}}'
+        msg: Paired input file {{.IN2 | default ""}} not found
+      - sh: test -f "{{.REF}}"
+        msg: Reference file {{.REF}} not found
+    cmds:
+      - bbmap.sh {{if .MEM}}-Xmx{{.MEM}} {{end}}ref="{{.REF}}" in="{{.IN}}" {{if .IN2}}in2="{{.IN2}}" {{end}}{{if .OUT}}out="{{.OUT}}" {{end}}{{.FLAGS}}
+
+  bbmerge:
+    desc: Merge overlapping paired-end reads IN1 and IN2 into OUT with bbmerge.sh
+    requires:
+      vars: [IN1, IN2, OUT]
+    preconditions:
+      - sh: test -f "{{.IN1}}"
+        msg: Input R1 file {{.IN1}} not found
+      - sh: test -f "{{.IN2}}"
+        msg: Input R2 file {{.IN2}} not found
+    cmds:
+      - bbmerge.sh {{if .MEM}}-Xmx{{.MEM}} {{end}}in1="{{.IN1}}" in2="{{.IN2}}" out="{{.OUT}}" {{if .OUTU1}}outu1="{{.OUTU1}}" {{end}}{{if .OUTU2}}outu2="{{.OUTU2}}" {{end}}{{.FLAGS}}
+
+  reformat:
+    desc: Reformat, convert, or subsample sequence file IN to OUT with reformat.sh
+    requires:
+      vars: [IN, OUT]
+    preconditions:
+      - sh: test -f "{{.IN}}"
+        msg: Input file {{.IN}} not found
+      - sh: '{{if .IN2}}test -f "{{.IN2}}"{{else}}true{{end}}'
+        msg: Paired input file {{.IN2 | default ""}} not found
+    cmds:
+      - reformat.sh {{if .MEM}}-Xmx{{.MEM}} {{end}}in="{{.IN}}" {{if .IN2}}in2="{{.IN2}}" {{end}}out="{{.OUT}}" {{if .OUT2}}out2="{{.OUT2}}" {{end}}{{.FLAGS}}
+
+  stats:
+    desc: Print assembly and sequence summary metrics for IN with stats.sh
+    silent: true
+    requires:
+      vars: [IN]
+    preconditions:
+      - sh: test -f "{{.IN}}"
+        msg: Input file {{.IN}} not found
+    cmds:
+      - stats.sh {{if .MEM}}-Xmx{{.MEM}} {{end}}in="{{.IN}}" {{.FLAGS}}

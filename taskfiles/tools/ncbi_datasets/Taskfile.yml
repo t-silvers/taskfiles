@@ -1,0 +1,71 @@
+version: '3'
+
+tasks:
+  doctor: datasets --version && dataformat version
+
+  genome:preview:
+    desc: Preview an NCBI genome package for versioned ACCESSION without downloading sequences
+    silent: true
+    vars:
+      INCLUDE: '{{.INCLUDE | default "genome,seq-report"}}'
+    requires:
+      vars: [ACCESSION]
+    preconditions:
+      - sh: '[[ "{{.ACCESSION}}" =~ ^GC[AF]_[0-9]{9}\.[1-9][0-9]*$ ]]'
+        msg: Use one versioned assembly accession (e.g. GCA_000005845.2)
+    cmds:
+      - datasets download genome accession "{{.ACCESSION}}" --include "{{.INCLUDE}}" --no-progressbar --preview {{.FLAGS}}
+
+  genome:download:
+    desc: Download an NCBI genome package for versioned ACCESSION to new ZIP FILE
+    vars:
+      FILE: '{{.FILE | default (printf "%s.zip" .ACCESSION)}}'
+      INCLUDE: '{{.INCLUDE | default "genome,seq-report"}}'
+    requires:
+      vars: [ACCESSION]
+    preconditions:
+      - sh: '[[ "{{.ACCESSION}}" =~ ^GC[AF]_[0-9]{9}\.[1-9][0-9]*$ ]]'
+        msg: Use one versioned assembly accession (e.g. GCA_000005845.2)
+      - sh: test ! -e "{{.FILE}}" && test ! -L "{{.FILE}}"
+        msg: Destination {{.FILE}} already exists
+      - sh: test -d "{{.FILE | clean | dir}}"
+        msg: Create parent directory {{.FILE | clean | dir}} first
+    cmds:
+      - datasets download genome accession "{{.ACCESSION}}" --include "{{.INCLUDE}}" --no-progressbar --filename "{{.FILE}}" {{.FLAGS}} || { rc=$?; rm -f -- "{{.FILE}}"; exit "$rc"; }
+
+  genome:check:
+    desc: Verify ZIP checksums, requested ACCESSION, and DNA FASTA integrity without extracting FILE
+    silent: true
+    requires:
+      vars: [ACCESSION, FILE]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/check-genome.py" --accession="{{.ACCESSION}}" --file="{{.FILE}}"'
+
+  format:tsv:
+    desc: Convert NCBI Datasets ZIP FILE metadata to TSV via dataformat (REPORT defaults to genome)
+    silent: true
+    vars:
+      REPORT: '{{.REPORT | default "genome"}}'
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Package {{.FILE}} not found
+    cmds:
+      - dataformat tsv "{{.REPORT}}" --package "{{.FILE}}" {{if .FIELDS}}--fields "{{.FIELDS}}" {{end}}{{.FLAGS}}
+
+  format:excel:
+    desc: Export NCBI Datasets ZIP FILE metadata to Excel OUTPUT via dataformat (REPORT defaults to genome)
+    vars:
+      REPORT: '{{.REPORT | default "genome"}}'
+    requires:
+      vars: [FILE, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Package {{.FILE}} not found
+      - sh: test ! -e "{{.OUTPUT}}" && test ! -L "{{.OUTPUT}}"
+        msg: Destination {{.OUTPUT}} already exists
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - dataformat excel "{{.REPORT}}" --package "{{.FILE}}" --outputfile "{{.OUTPUT}}" {{if .FIELDS}}--fields "{{.FIELDS}}" {{end}}{{.FLAGS}}

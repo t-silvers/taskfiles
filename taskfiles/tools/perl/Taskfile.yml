@@ -1,0 +1,142 @@
+version: '3'
+
+tasks:
+  doctor: perl -v
+
+  download:
+    desc: Download official CPAN Perl source tarball for VERSION (default 5.44.0) to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "5.44.0"}}'
+      MAJOR: '{{index (splitList "." .VERSION) 0}}'
+      OUTPUT: '{{.OUTPUT | default (printf "perl-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://www.cpan.org/src/{{.MAJOR}}.0/perl-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, compile, and install Perl from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      THREADS: '{{.THREADS | default "true"}}'
+      SHARED_LIB: '{{.SHARED_LIB | default "true"}}'
+      RUN_TESTS: '{{.RUN_TESTS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: THREADS
+          enum: ['true', 'false']
+        - name: SHARED_LIB
+          enum: ['true', 'false']
+        - name: RUN_TESTS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Configure"
+        msg: Perl Configure script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS}}" THREADS="{{.THREADS}}" SHARED_LIB="{{.SHARED_LIB}}" RUN_TESTS="{{.RUN_TESTS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install Perl via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} perl
+
+  install:conda:
+    desc: Install conda-forge Perl into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"perl{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify perl on PATH reports a Perl 5 version banner
+    cmds:
+      - out=$(perl -v) && case "$out" in *"This is perl 5"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify perl -h prints CLI usage and core switches on PATH
+    cmds:
+      - 'out=$(perl -h) && case "$out" in *"Usage: perl"*-c*-e*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run offline Perl expression evaluation, syntax check, and core module smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Perl version, help, and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  eval:
+    desc: Evaluate Perl one-liner EXPR via perl -E (optional MODULE, FLAGS, and args after --)
+    silent: true
+    requires:
+      vars: [EXPR]
+    cmds:
+      - perl {{if .MODULE}}-M"{{.MODULE}}" {{end}}{{.FLAGS}} -E {{.EXPR | shellQuote}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  run:
+    desc: Execute Perl SCRIPT file (optional FLAGS and args after --)
+    requires:
+      vars: [SCRIPT]
+    preconditions:
+      - sh: test -f "{{.SCRIPT}}"
+        msg: Perl script {{.SCRIPT}} not found
+    cmds:
+      - perl {{.FLAGS}} -- "{{.SCRIPT}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  check:
+    desc: Syntax-check Perl SCRIPT via perl -c without executing runtime code
+    requires:
+      vars: [SCRIPT]
+    preconditions:
+      - sh: test -f "{{.SCRIPT}}"
+        msg: Perl script {{.SCRIPT}} not found
+    cmds:
+      - perl -c {{.FLAGS}} -- "{{.SCRIPT}}"
+
+  config:
+    desc: Print Perl build configuration summary via perl -V (optional KEY)
+    silent: true
+    cmds:
+      - perl -V{{if .KEY}}:{{.KEY}}{{end}} {{.FLAGS}}
+
+  module:version:
+    desc: Print installed version of a Perl MODULE on @INC
+    silent: true
+    requires:
+      vars: [MODULE]
+    cmds:
+      - perl -M"{{.MODULE}}" -e 'print $ARGV[0]->VERSION // "undef", "\n"' -- "{{.MODULE}}"
+
+  cpanm:install:
+    desc: Install one or more CPAN MODULES via cpanm (optional LOCAL_LIB, NO_TEST, FLAGS)
+    vars:
+      NO_TEST: '{{.NO_TEST | default "false"}}'
+    requires:
+      vars:
+        - MODULES
+        - name: NO_TEST
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v cpanm
+        msg: cpanm not found (install via brew install cpanminus or conda-forge perl-app-cpanminus)
+    cmds:
+      - cpanm {{if .LOCAL_LIB}}--local-lib="{{.LOCAL_LIB}}" {{end}}{{if eq .NO_TEST "true"}}--notest {{end}}{{.FLAGS}} {{.MODULES}}

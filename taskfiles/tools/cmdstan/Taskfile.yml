@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: stanc --version && command -v stansummary && command -v diagnose
+
+  download:
+    desc: Download stan-dev/cmdstan release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.40.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "cmdstan-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/stan-dev/cmdstan/releases/download/v{{.VERSION}}/cmdstan-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Copy extracted CmdStan SOURCE to new PREFIX and build stanc, stansummary, and diagnose
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/makefile" && test -d "{{.SOURCE}}/stan"
+        msg: CmdStan source tree (makefile and stan/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JOBS="{{.JOBS | default "1"}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install conda-forge cmdstan into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"cmdstan{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify stanc on PATH reports version
+    cmds:
+      - out=$(stanc --version) && case "$out" in *stanc*) ;; *) false ;; esac
+
+  test:tools:
+    desc: Verify stansummary and diagnose utilities are available on PATH
+    cmds:
+      - out=$(stansummary --help) && case "$out" in *stansummary*) ;; *) false ;; esac
+      - command -v diagnose
+
+  test:smoke:
+    desc: Run functional stanc Stan-to-C++ translation smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all CmdStan verification tests
+    cmds:
+      - task: test:version
+      - task: test:tools
+      - task: test:smoke
+
+  compile:
+    desc: Compile a Stan MODEL (.stan file or executable target) using CmdStan at CMDSTAN_DIR
+    requires:
+      vars: [MODEL]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: dir="{{.CMDSTAN_DIR | default ""}}"; [ -n "$dir" ] || dir="${CMDSTAN:-}"; test -n "$dir" && test -f "$dir/makefile"
+        msg: Set CMDSTAN_DIR (or CMDSTAN env var) to a CmdStan directory containing makefile
+      - sh: m="{{.MODEL}}"; test -f "${m%.stan}.stan"
+        msg: Stan model source not found for {{.MODEL}}
+    cmds:
+      - CMDSTAN_DIR="{{.CMDSTAN_DIR | default ""}}" JOBS="{{.JOBS | default "1"}}" MAKE_FLAGS="{{.MAKE_FLAGS}}" "{{.TASKFILE_DIR}}/compile-model.sh" "{{.MODEL}}"
+
+  check:
+    desc: Syntax-check a Stan MODEL with stanc without writing an .hpp file
+    requires:
+      vars: [MODEL]
+    preconditions:
+      - sh: test -f "{{.MODEL}}"
+        msg: Stan model file {{.MODEL}} not found
+    cmds:
+      - stanc --o=/dev/null {{.FLAGS}} "{{.MODEL}}"
+
+  format:
+    desc: Pretty-print a Stan MODEL to stdout via stanc --auto-format
+    silent: true
+    requires:
+      vars: [MODEL]
+    preconditions:
+      - sh: test -f "{{.MODEL}}"
+        msg: Stan model file {{.MODEL}} not found
+    cmds:
+      - stanc --auto-format {{.FLAGS}} "{{.MODEL}}"
+
+  summary:
+    desc: Summarize Stan MCMC output CSV files via stansummary (pass CSV paths after --)
+    silent: true
+    preconditions:
+      - sh: '{{if .CSV_OUT}}test -d "{{.CSV_OUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create CSV_OUT parent directory {{.CSV_OUT | default "" | clean | dir}} first
+    cmds:
+      - stansummary {{if .PERCENTILES}}--percentiles "{{.PERCENTILES}}" {{end}}{{if .SIG_FIGS}}--sig_figs "{{.SIG_FIGS}}" {{end}}{{if .CSV_OUT}}--csv_filename "{{.CSV_OUT}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  diagnose:
+    desc: Check Stan MCMC output CSV files for HMC sampling pathologies (pass CSV paths after --)
+    silent: true
+    cmds:
+      - diagnose {{.FLAGS}} {{.CLI_ARGS}}
+
+  clean:
+    desc: Remove compiled CmdStan binaries and object files via make clean-all in CMDSTAN_DIR
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: dir="{{.CMDSTAN_DIR | default ""}}"; [ -n "$dir" ] || dir="${CMDSTAN:-}"; test -n "$dir" && test -f "$dir/makefile"
+        msg: Set CMDSTAN_DIR (or CMDSTAN env var) to a CmdStan directory containing makefile
+    cmds:
+      - dir="{{.CMDSTAN_DIR | default ""}}"; [ -n "$dir" ] || dir="${CMDSTAN:-}"; make -C "$dir" clean-all

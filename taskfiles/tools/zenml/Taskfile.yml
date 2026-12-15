@@ -1,0 +1,91 @@
+version: '3'
+
+tasks:
+  doctor: zenml version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install zenml via uv (optional VERSION, EXTRAS like server or local, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{else}}zenml{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating zenml venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: zenml pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify zenml version reports a version string on PATH
+    cmds:
+      - out=$(ZENML_ANALYTICS_OPT_IN=false zenml version) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify zenml --help prints core CLI commands on PATH
+    cmds:
+      - out=$(ZENML_ANALYTICS_OPT_IN=false zenml --help) && case "$out" in *init*) ;; *) false ;; esac && case "$out" in *login*) ;; *) false ;; esac && case "$out" in *stack*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated offline ZenML CLI version and subcommand smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all ZenML version, help, and isolated CLI smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  init:
+    desc: Initialize a ZenML repository (.zen) in the current directory
+    cmds:
+      - zenml init {{.FLAGS}}
+
+  status:
+    desc: Show active ZenML server connection, workspace, and user status
+    silent: true
+    cmds:
+      - zenml status {{.FLAGS}}
+
+  login:
+    desc: Connect to remote SERVER_URL or start a local ZenML server with LOCAL=true (optional BLOCKING, DOCKER, PORT, FLAGS)
+    interactive: true
+    preconditions:
+      - sh: '{{if or .SERVER_URL (eq (.LOCAL | default "") "true") .FLAGS}}true{{else}}false{{end}}'
+        msg: Set SERVER_URL, LOCAL=true, or explicit FLAGS before running zenml login
+    cmds:
+      - zenml login {{if eq (.LOCAL | default "") "true"}}--local {{end}}{{if eq (.BLOCKING | default "") "true"}}--blocking {{end}}{{if eq (.DOCKER | default "") "true"}}--docker {{end}}{{if .PORT}}--port "{{.PORT}}" {{end}}{{.FLAGS}}{{if .SERVER_URL}} "{{.SERVER_URL}}"{{end}}
+
+  logout:
+    desc: Log out of the active ZenML server (pass LOCAL=true to stop a local ZenML server)
+    cmds:
+      - zenml logout {{if eq (.LOCAL | default "") "true"}}--local {{end}}{{.FLAGS}}
+
+  stack:list:
+    desc: List configured ZenML stacks
+    silent: true
+    cmds:
+      - zenml stack list {{.FLAGS}}
+
+  stack:describe:
+    desc: Describe the active ZenML stack or named STACK
+    silent: true
+    cmds:
+      - zenml stack describe {{if .STACK}}"{{.STACK}}" {{end}}{{.FLAGS}}
+
+  integration:list:
+    desc: List ZenML integrations and their local installation status
+    silent: true
+    cmds:
+      - zenml integration list {{.FLAGS}}

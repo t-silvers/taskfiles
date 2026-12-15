@@ -1,0 +1,108 @@
+version: '3'
+
+tasks:
+  doctor: ebook-convert --version && calibredb --version
+
+  download:dmg:
+    desc: Download Calibre macOS DMG for VERSION from GitHub Releases to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "9.20.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "calibre-%s.dmg" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/kovidgoyal/calibre/releases/download/v{{.VERSION}}/calibre-{{.VERSION}}.dmg
+
+  download:linux:
+    desc: Download Calibre Linux binary tarball for VERSION and ARCH from GitHub Releases to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "9.20.0"}}'
+      ARCH: '{{if .ARCH}}{{.ARCH}}{{else if eq ARCH "amd64"}}x86_64{{else}}{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "calibre-%s-%s.txz" .VERSION .ARCH)}}'
+    requires:
+      vars:
+        - name: ARCH
+          enum:
+            - x86_64
+            - arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/kovidgoyal/calibre/releases/download/v{{.VERSION}}/calibre-{{.VERSION}}-{{.ARCH}}.txz
+
+  install:homebrew:
+    desc: Install Calibre (app bundle and CLI symlinks) on macOS via Homebrew Cask
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install calibre
+    cmds:
+      - brew install --cask {{.FLAGS}} calibre
+
+  open-image:
+    desc: Open a downloaded Calibre DMG FILE on macOS for manual drag-to-Applications installation
+    platforms: [darwin]
+    summary: |
+      Mount a downloaded Calibre .dmg image on macOS. Drag calibre.app to
+      /Applications (do not copy the .dmg file itself or run directly from the
+      mounted volume). Opening the image does not confirm installation.
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: 'Image file not found: {{.FILE}}'
+    cmds:
+      - open -- "{{.FILE}}"
+
+  test:version:
+    desc: Verify ebook-convert, calibredb, and ebook-meta version output on PATH
+    cmds:
+      - out=$(ebook-convert --version) && case "$out" in *"(calibre "*) ;; *) false ;; esac
+      - out=$(calibredb --version) && case "$out" in *"(calibre "*) ;; *) false ;; esac
+      - out=$(ebook-meta --version) && case "$out" in *"(calibre "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ebook-convert and calibredb CLI help succeed on PATH
+    cmds:
+      - out=$(ebook-convert --help) && case "$out" in *input_file*output_file*) ;; *) false ;; esac
+      - out=$(calibredb --help) && case "$out" in *--with-library*) ;; *) false ;; esac
+
+  test:
+    desc: Run all Calibre CLI verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  convert:
+    desc: Convert ebook INPUT to OUTPUT format via ebook-convert
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input ebook {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - ebook-convert "{{.INPUT}}" "{{.OUTPUT}}" {{.FLAGS}}
+
+  meta:
+    desc: Inspect or modify ebook metadata for INPUT via ebook-meta
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input ebook {{.INPUT}} not found
+    cmds:
+      - ebook-meta "{{.INPUT}}" {{.FLAGS}}
+
+  db:list:
+    desc: List books in a Calibre library via calibredb
+    silent: true
+    preconditions:
+      - sh: '{{if .LIBRARY}}test -d "{{.LIBRARY}}"{{else}}true{{end}}'
+        msg: Calibre library directory {{.LIBRARY | default ""}} not found
+    cmds:
+      - calibredb list {{if .LIBRARY}}--with-library "{{.LIBRARY}}" {{end}}{{if .SEARCH}}-s "{{.SEARCH}}" {{end}}{{.FLAGS}}

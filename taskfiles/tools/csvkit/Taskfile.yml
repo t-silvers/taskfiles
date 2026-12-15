@@ -1,0 +1,140 @@
+version: '3'
+
+tasks:
+  doctor: csvcut --version && csvgrep --version && csvlook --version && csvsql --version && csvstat --version && in2csv --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install csvkit from PyPI via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: csvkit{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating csvkit venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install csvkit via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install csvkit
+    cmds:
+      - brew install {{.FLAGS}} csvkit
+
+  test:version:
+    desc: Verify csvkit CLI binaries on PATH print version output
+    cmds:
+      - for:
+          [
+            csvclean,
+            csvcut,
+            csvformat,
+            csvgrep,
+            csvjoin,
+            csvjson,
+            csvlook,
+            csvsort,
+            csvsql,
+            csvstack,
+            csvstat,
+            in2csv,
+            sql2csv,
+          ]
+        cmd: out=$({{.ITEM}} --version) && test -n "$out"
+
+  test:smoke:
+    desc: Run offline csvkit smoke test exercising csvcut, csvgrep, csvlook, csvstat, and csvsql
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run csvkit version and offline CSV processing smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  columns:
+    desc: List numbered column names for CSV FILE or stdin via csvcut -n
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - csvcut -n {{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  look:
+    desc: Render CSV FILE or stdin as a Markdown table via csvlook
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - csvlook {{if .MAX_ROWS}}--max-rows "{{.MAX_ROWS}}" {{end}}{{if .MAX_COLS}}--max-columns "{{.MAX_COLS}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  stat:
+    desc: Print descriptive column statistics for CSV FILE or stdin via csvstat
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - csvstat {{if .COLUMNS}}-c "{{.COLUMNS}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  cut:
+    desc: Select COLUMNS (or exclude NOT_COLUMNS) from CSV FILE or stdin via csvcut
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if or .COLUMNS .NOT_COLUMNS .FLAGS}}true{{else}}false{{end}}'
+        msg: Set COLUMNS, NOT_COLUMNS, or FLAGS for csvcut
+    cmds:
+      - csvcut {{if .COLUMNS}}-c "{{.COLUMNS}}" {{end}}{{if .NOT_COLUMNS}}-C "{{.NOT_COLUMNS}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  grep:
+    desc: Filter CSV rows matching literal PATTERN or REGEX in FILE or stdin via csvgrep
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if and .PATTERN .REGEX}}false{{else if or .PATTERN .REGEX .FLAGS}}true{{else}}false{{end}}'
+        msg: Set PATTERN or REGEX (not both), or pass FLAGS for csvgrep
+    cmds:
+      - csvgrep {{if .COLUMNS}}-c "{{.COLUMNS}}" {{end}}{{if .PATTERN}}-m {{.PATTERN | default "" | shellQuote}} {{end}}{{if .REGEX}}-r {{.REGEX | default "" | shellQuote}} {{end}}{{if eq (.INVERT | default "") "true"}}-i {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  sql:
+    desc: Query CSV files with SQL QUERY (in-memory SQLite or DB) or generate CREATE TABLE DDL via csvsql
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - csvsql {{if .DB}}--db "{{.DB}}" {{end}}{{if .TABLES}}--tables "{{.TABLES}}" {{end}}{{if .QUERY}}--query {{.QUERY | default "" | shellQuote}} {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  in2csv:
+    desc: Convert Excel, JSON, DBF, or fixed-width FILE or stdin to CSV via in2csv
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - in2csv {{if .FORMAT}}-f "{{.FORMAT}}" {{end}}{{if .SHEET}}--sheet "{{.SHEET}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  json:
+    desc: Convert CSV FILE or stdin to JSON via csvjson
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - csvjson {{if .INDENT}}-i "{{.INDENT}}" {{end}}{{if .KEY}}-k "{{.KEY}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}

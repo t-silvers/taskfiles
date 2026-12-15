@@ -1,0 +1,98 @@
+version: '3'
+
+tasks:
+  doctor: kma -v
+
+  download:
+    desc: Download Bitbucket genomicepidemiology/kma source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.7.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "kma-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://bitbucket.org/genomicepidemiology/kma/get/{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install KMA binaries (kma, kma_index, kma_shm, kma_update) from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/kma.c"
+        msg: KMA source (Makefile and kma.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{if .AR}}AR="{{.AR}}" {{end}}{{.MAKE_FLAGS}} all'
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/kma" "{{.SOURCE}}/kma_index" "{{.SOURCE}}/kma_shm" "{{.SOURCE}}/kma_update" "{{.PREFIX}}/bin/"
+
+  install:conda:
+    desc: Install Bioconda kma into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"kma{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify kma on PATH prints its version string
+    cmds:
+      - out=$(kma -v) && case "$out" in KMA-[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify kma and kma index help outputs on PATH
+    cmds:
+      - out=$(kma -h) && case "$out" in *KMA-*-i*-ipe*-o*) ;; *) false ;; esac
+      - out=$(kma index -h) && case "$out" in *kma_index*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional kma index and single-end/paired-end alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all KMA verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  index:
+    desc: Build a KMA database index from FASTA INPUT into OUTPUT prefix (optional K, SPARSE, FLAGS)
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTA file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - kma index -i "{{.INPUT}}" -o "{{.OUTPUT}}" {{if .K}}-k "{{.K}}" {{end}}{{if .SPARSE}}-Sparse "{{.SPARSE}}" {{end}}{{.FLAGS}}
+
+  align:
+    desc: Map and align single-end (R1) or paired-end (R1, R2) reads against KMA DB into OUTPUT prefix
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB, OUTPUT, R1]
+    preconditions:
+      - sh: test -f "{{.DB}}.comp.b"
+        msg: KMA database {{.DB}}.comp.b not found (run kma index first)
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - kma {{if .R2}}-ipe "{{.R1}}" "{{.R2}}"{{else}}-i "{{.R1}}"{{end}} -o "{{.OUTPUT}}" -t_db "{{.DB}}" -t "{{.THREADS}}" {{.FLAGS}}

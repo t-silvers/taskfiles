@@ -1,0 +1,103 @@
+version: '3'
+
+tasks:
+  doctor: command -v fqconvert && command -v fqduplicate && command -v fqextract && command -v fqquality && command -v fqseqname && command -v fqseqpair && command -v fqstats
+
+  download:
+    desc: Download Institut Pasteur fqtools source tarball for VERSION to OUTPUT
+    vars:
+      BASE_URL: '{{.BASE_URL | default "https://ftp.pasteur.fr/pub/gensoft/projects/fqtools"}}'
+      VERSION: '{{.VERSION | default "1.1a"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "fqtools-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.BASE_URL}}/fqtools-{{.VERSION}}.tar.gz'
+
+  install:build:
+    desc: Configure, compile, and install Institut Pasteur fqtools from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  test:binaries:
+    desc: Verify all seven Institut Pasteur fqtools executables are on PATH
+    cmds:
+      - for bin in fqconvert fqduplicate fqextract fqquality fqseqname fqseqpair fqstats; do command -v "$bin" >/dev/null || exit 1; done
+
+  test:smoke:
+    desc: Run end-to-end fqstats, fqconvert, fqduplicate, and fqextract smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Institut Pasteur fqtools binary and functional smoke tests
+    cmds:
+      - task: test:binaries
+      - task: test:smoke
+
+  stats:
+    desc: Compute FASTQ summary statistics for INPUT via fqstats
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ file {{.INPUT}} not found
+    cmds:
+      - fqstats {{.FLAGS}} "{{.INPUT}}"
+
+  convert:
+    desc: Normalize FASTQ quality score encoding for INPUT to Phred+33 via fqconvert
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ file {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - fqconvert {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  duplicate:
+    desc: Identify duplicate reads in single-end (R1) or paired-end (R1, R2) FASTQ via fqduplicate
+    requires:
+      vars: [R1]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Input FASTQ file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate FASTQ file {{.R2 | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - fqduplicate {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.R1}}" {{if .R2}}"{{.R2}}"{{end}}
+
+  extract:
+    desc: Extract or exclude FASTQ reads in INPUT matching name LIST via fqextract
+    requires:
+      vars: [INPUT, LIST]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ file {{.INPUT}} not found
+      - sh: test -f "{{.LIST}}"
+        msg: Read name list {{.LIST}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - fqextract {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if eq .EXCLUDE "true"}}-px {{end}}-l "{{.LIST}}" {{.FLAGS}} "{{.INPUT}}"

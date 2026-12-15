@@ -1,0 +1,132 @@
+version: '3'
+
+tasks:
+  doctor: sickle --version
+
+  download:
+    desc: Download najoshi/sickle source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.33"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "sickle-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/najoshi/sickle/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install Sickle from extracted SOURCE into new PREFIX (requires zlib; preserves -DVERSION and adds -fcommon)
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/src/sickle.c"
+        msg: Sickle source (Makefile and src/sickle.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}OPT="{{.OPT}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}" "{{.JOBS}}"'
+
+  install:conda:
+    desc: Install Bioconda sickle-trim into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"sickle-trim{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify sickle --version reports a version string on PATH
+    cmds:
+      - out=$(sickle --version) && case "$out" in *"sickle version "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify sickle se and pe help output prints core trimming options on PATH
+    cmds:
+      - out=$(sickle --help 2>&1) && case "$out" in *se*) ;; *) false ;; esac && case "$out" in *pe*) ;; *) false ;; esac
+      - out=$(sickle se --help 2>&1) && case "$out" in *--qual-type*) ;; *) false ;; esac && case "$out" in *sanger*) ;; *) false ;; esac
+      - out=$(sickle pe --help 2>&1) && case "$out" in *--qual-type*) ;; *) false ;; esac && case "$out" in *sanger*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline single-end and paired-end FASTQ trimming smoke test with sickle on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Sickle version, help, and trimming smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  se:
+    desc: Quality-trim single-end FASTQ reads INPUT to OUTPUT via sickle se
+    vars:
+      QUAL_TYPE: '{{.QUAL_TYPE | default "sanger"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: QUAL_TYPE
+          enum: [sanger, illumina, solexa]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - sickle se -f "{{.INPUT}}" -t "{{.QUAL_TYPE}}" -o "{{.OUTPUT}}" {{if .QUAL}}-q "{{.QUAL}}" {{end}}{{if .LENGTH}}-l "{{.LENGTH}}" {{end}}{{if eq (.NO_FIVEPRIME | default "") "true"}}-x {{end}}{{if eq (.TRUNC_N | default "") "true"}}-n {{end}}{{if eq (.GZIP | default "") "true"}}-g {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}
+
+  pe:
+    desc: Quality-trim paired-end FASTQ reads (R1, R2) to OUT1, OUT2, and SINGLES via sickle pe
+    vars:
+      QUAL_TYPE: '{{.QUAL_TYPE | default "sanger"}}'
+    requires:
+      vars:
+        - OUT1
+        - OUT2
+        - R1
+        - R2
+        - SINGLES
+        - name: QUAL_TYPE
+          enum: [sanger, illumina, solexa]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Forward FASTQ file {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Reverse FASTQ file {{.R2}} not found
+      - sh: test -d "{{.OUT1 | clean | dir}}"
+        msg: Create OUT1 parent directory {{.OUT1 | clean | dir}} first
+      - sh: test -d "{{.OUT2 | clean | dir}}"
+        msg: Create OUT2 parent directory {{.OUT2 | clean | dir}} first
+      - sh: test -d "{{.SINGLES | clean | dir}}"
+        msg: Create SINGLES parent directory {{.SINGLES | clean | dir}} first
+    cmds:
+      - sickle pe -f "{{.R1}}" -r "{{.R2}}" -t "{{.QUAL_TYPE}}" -o "{{.OUT1}}" -p "{{.OUT2}}" -s "{{.SINGLES}}" {{if .QUAL}}-q "{{.QUAL}}" {{end}}{{if .LENGTH}}-l "{{.LENGTH}}" {{end}}{{if eq (.NO_FIVEPRIME | default "") "true"}}-x {{end}}{{if eq (.TRUNC_N | default "") "true"}}-n {{end}}{{if eq (.GZIP | default "") "true"}}-g {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}
+
+  pe:interleaved:
+    desc: Quality-trim interleaved paired-end FASTQ COMBO to OUT_COMBO (and SINGLES unless COMBINED_OUT=true) via sickle pe
+    vars:
+      QUAL_TYPE: '{{.QUAL_TYPE | default "sanger"}}'
+    requires:
+      vars:
+        - COMBO
+        - OUT_COMBO
+        - name: QUAL_TYPE
+          enum: [sanger, illumina, solexa]
+    preconditions:
+      - sh: test -f "{{.COMBO}}"
+        msg: Interleaved FASTQ file {{.COMBO}} not found
+      - sh: test -d "{{.OUT_COMBO | clean | dir}}"
+        msg: Create OUT_COMBO parent directory {{.OUT_COMBO | clean | dir}} first
+      - sh: '{{if eq (.COMBINED_OUT | default "") "true"}}true{{else if .SINGLES}}test -d "{{.SINGLES | default "" | clean | dir}}"{{else}}false{{end}}'
+        msg: Set SINGLES with an existing parent directory (or set COMBINED_OUT=true for -M mode)
+    cmds:
+      - sickle pe -c "{{.COMBO}}" -t "{{.QUAL_TYPE}}" {{if eq (.COMBINED_OUT | default "") "true"}}-M "{{.OUT_COMBO}}"{{else}}-m "{{.OUT_COMBO}}" -s "{{.SINGLES}}"{{end}} {{if .QUAL}}-q "{{.QUAL}}" {{end}}{{if .LENGTH}}-l "{{.LENGTH}}" {{end}}{{if eq (.NO_FIVEPRIME | default "") "true"}}-x {{end}}{{if eq (.TRUNC_N | default "") "true"}}-n {{end}}{{if eq (.GZIP | default "") "true"}}-g {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}

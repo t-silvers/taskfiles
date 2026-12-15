@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: nextflow -v
+
+  download:
+    desc: Download Nextflow standalone distribution (nextflow-VERSION-dist) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "26.10.8"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "nextflow-%s-dist" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/nextflow-io/nextflow/releases/download/v{{.VERSION}}/nextflow-{{.VERSION}}-dist
+
+  download:launcher:
+    desc: Download lightweight Nextflow launcher script for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "26.10.8"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "nextflow-%s" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/nextflow-io/nextflow/releases/download/v{{.VERSION}}/nextflow
+
+  install:prebuilt:
+    desc: Install downloaded Nextflow executable SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: nextflow
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:conda:
+    desc: Install Bioconda nextflow into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::nextflow{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Nextflow via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install nextflow
+    cmds:
+      - brew install {{.FLAGS}} nextflow
+
+  test:version:
+    desc: Verify nextflow -v reports a Nextflow version string on PATH
+    env:
+      NXF_OFFLINE: 'true'
+    cmds:
+      - out=$(nextflow -v) && case "$out" in *"nextflow version "[0-9]*) ;; *) false ;; esac
+
+  test:info:
+    desc: Verify nextflow info reports runtime and JVM details on PATH
+    env:
+      NXF_OFFLINE: 'true'
+    cmds:
+      - out=$(nextflow info) && case "$out" in *Version:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Nextflow DSL2 workflow smoke test in an isolated temp directory on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Nextflow version, info, and offline DSL2 workflow smoke tests
+    cmds:
+      - task: test:version
+      - task: test:info
+      - task: test:smoke
+
+  info:
+    desc: Display Nextflow runtime info or metadata for a downloaded PIPELINE
+    silent: true
+    cmds:
+      - nextflow info {{.FLAGS}}{{if .PIPELINE}} "{{.PIPELINE}}"{{end}}
+
+  pull:
+    desc: Download or update Nextflow PIPELINE into the local assets cache (optional REVISION, HUB)
+    requires:
+      vars: [PIPELINE]
+    cmds:
+      - nextflow pull {{if .REVISION}}-r "{{.REVISION}}" {{end}}{{if .HUB}}-hub "{{.HUB}}" {{end}}{{.FLAGS}} "{{.PIPELINE}}"
+
+  run:
+    desc: Execute Nextflow PIPELINE script or repository (optional REVISION, PROFILE, WORK_DIR, PARAMS_FILE, CONFIG, RESUME=true, OFFLINE=true)
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PARAMS_FILE}}test -f "{{.PARAMS_FILE}}"{{else}}true{{end}}'
+        msg: Params file {{.PARAMS_FILE | default ""}} not found
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIG | default ""}} not found
+    cmds:
+      - nextflow {{if .CONFIG}}-c "{{.CONFIG}}" {{end}}run {{if .REVISION}}-r "{{.REVISION}}" {{end}}{{if .PROFILE}}-profile "{{.PROFILE}}" {{end}}{{if .WORK_DIR}}-work-dir "{{.WORK_DIR}}" {{end}}{{if .PARAMS_FILE}}-params-file "{{.PARAMS_FILE}}" {{end}}{{if eq (.RESUME | default "") "true"}}-resume {{end}}{{if eq (.OFFLINE | default "") "true"}}-offline {{end}}{{.FLAGS}} "{{.PIPELINE}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  log:
+    desc: Inspect Nextflow execution history (optional RUN name, FIELDS, FILTER, QUIET=true)
+    silent: true
+    cmds:
+      - nextflow log {{if .FIELDS}}-f "{{.FIELDS}}" {{end}}{{if .FILTER}}-F {{.FILTER | shellQuote}} {{end}}{{if eq (.QUIET | default "") "true"}}-q {{end}}{{.FLAGS}}{{if .RUN}} "{{.RUN}}"{{end}}
+
+  clean:
+    desc: Clean Nextflow work directories for past runs (dry-run by default; set FORCE=true to delete; optional RUN, BEFORE, AFTER, BUT, KEEP_LOGS=true)
+    vars:
+      FORCE: '{{.FORCE | default "false"}}'
+    requires:
+      vars:
+        - name: FORCE
+          enum: ['true', 'false']
+    cmds:
+      - nextflow clean {{if eq .FORCE "true"}}-f{{else}}-n{{end}} {{if .BEFORE}}-before "{{.BEFORE}}" {{end}}{{if .AFTER}}-after "{{.AFTER}}" {{end}}{{if .BUT}}-but "{{.BUT}}" {{end}}{{if eq (.KEEP_LOGS | default "") "true"}}-k {{end}}{{.FLAGS}}{{if .RUN}} "{{.RUN}}"{{end}}

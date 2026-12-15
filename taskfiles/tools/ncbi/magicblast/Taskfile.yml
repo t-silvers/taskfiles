@@ -1,0 +1,133 @@
+version: '3'
+
+tasks:
+  doctor: magicblast -version
+
+  download:prebuilt:
+    desc: Download prebuilt NCBI Magic-BLAST tarball and .md5 checksum for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.7.2"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if and (eq OS "linux") (eq ARCH "amd64")}}x64-linux{{else if and (eq OS "darwin") (eq ARCH "amd64")}}x64-macosx{{else}}{{ARCH}}-{{OS}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncbi-magicblast-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - x64-linux
+            - x64-macosx
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/magicblast/{{.VERSION}}/ncbi-magicblast-{{.VERSION}}-{{.PLATFORM}}.tar.gz
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}.md5'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/magicblast/{{.VERSION}}/ncbi-magicblast-{{.VERSION}}-{{.PLATFORM}}.tar.gz.md5
+
+  download:source:
+    desc: Download NCBI Magic-BLAST source tarball and .md5 checksum for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.7.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncbi-magicblast-%s-src.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/magicblast/{{.VERSION}}/ncbi-magicblast-{{.VERSION}}-src.tar.gz
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}.md5'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/magicblast/{{.VERSION}}/ncbi-magicblast-{{.VERSION}}-src.tar.gz.md5
+
+  verify:
+    desc: Verify downloaded Magic-BLAST ARCHIVE against NCBI MD5_FILE (defaults to ARCHIVE.md5)
+    vars:
+      MD5_FILE: '{{.MD5_FILE | default (printf "%s.md5" .ARCHIVE)}}'
+    requires:
+      vars: [ARCHIVE]
+    cmds:
+      - task: :ref:checksum:md5
+        vars:
+          FILE: '{{.ARCHIVE}}'
+          MD5_FILE: '{{.MD5_FILE}}'
+
+  install:prebuilt:
+    desc: Install extracted prebuilt NCBI Magic-BLAST SOURCE directory into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/magicblast"
+        msg: Prebuilt NCBI Magic-BLAST binary (bin/magicblast) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - mkdir -p -- "{{.PREFIX}}"
+      - cp -Rp -- "{{.SOURCE}}/." "{{.PREFIX}}/"
+
+  install:build:
+    desc: Configure, compile, and install NCBI Magic-BLAST from extracted SOURCE into new PREFIX
+    vars:
+      BUILD_ROOT: '{{.BUILD_ROOT | default "ReleaseMT"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v perl
+        msg: perl not found (required by NCBI C++ Toolkit configure/build)
+      - sh: test -x "{{.SOURCE}}/c++/configure"
+        msg: NCBI Magic-BLAST source (c++/configure) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - JOBS="{{.JOBS}}" BUILD_ROOT="{{.BUILD_ROOT}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/../install-cxx-build.sh" "{{.SOURCE}}" "{{.PREFIX | clean}}"
+
+  install:conda:
+    desc: Install Bioconda magicblast into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"magicblast{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify magicblast prints its version banner on PATH
+    cmds:
+      - out=$(magicblast -version) && case "$out" in *magicblast:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional magicblast alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all NCBI Magic-BLAST verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  align:
+    desc: Map reads (QUERY with optional MATE, or SRA accession) against BLAST DB or FASTA SUBJECT
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    preconditions:
+      - sh: '{{if and .QUERY .SRA}}false{{else if or .QUERY .SRA}}true{{else}}false{{end}}'
+        msg: Set exactly one of QUERY or SRA
+      - sh: '{{if and .DB .SUBJECT}}false{{else if or .DB .SUBJECT}}true{{else}}false{{end}}'
+        msg: Set exactly one of DB or SUBJECT
+      - sh: '{{if and .QUERY (ne .QUERY "-")}}test -f "{{.QUERY}}"{{else}}true{{end}}'
+        msg: Query file {{.QUERY | default ""}} not found
+      - sh: '{{if .MATE}}test -n "{{.QUERY | default ""}}" && test -f "{{.MATE}}"{{else}}true{{end}}'
+        msg: Mate file {{.MATE | default ""}} requires QUERY and must exist
+      - sh: '{{if .SUBJECT}}test -f "{{.SUBJECT}}"{{else}}true{{end}}'
+        msg: Subject FASTA {{.SUBJECT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - magicblast {{if .QUERY}}-query "{{.QUERY}}" {{end}}{{if .MATE}}-query_mate "{{.MATE}}" {{end}}{{if .SRA}}-sra "{{.SRA}}" {{end}}{{if .DB}}-db "{{.DB}}" {{end}}{{if .SUBJECT}}-subject "{{.SUBJECT}}" {{end}}{{if .INFMT}}-infmt "{{.INFMT}}" {{end}}{{if .OUTFMT}}-outfmt "{{.OUTFMT}}" {{end}}-num_threads "{{.THREADS}}" {{if .OUTPUT}}-out "{{.OUTPUT}}" {{end}}{{.FLAGS}}

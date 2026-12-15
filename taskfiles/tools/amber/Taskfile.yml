@@ -1,0 +1,84 @@
+version: '3'
+
+tasks:
+  doctor: command -v AMBER
+
+  download:
+    desc: Download tvandervalk/AMBER release archive for TAG to OUTPUT
+    vars:
+      TAG: '{{.TAG | default "AMBERv2.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "%s.tar.gz" .TAG)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/tvandervalk/AMBER/archive/refs/tags/{{.TAG}}.tar.gz
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install AMBER dependencies via uv
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating AMBER venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: matplotlib numpy pysam
+          PYTHON: '{{.PREFIX}}'
+
+  install:package:
+    desc: Copy AMBER SOURCE (v2 package or v1 script) and AMBER launcher into existing venv PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.PREFIX}}/bin/python"
+        msg: Python venv not found at {{.PREFIX}}; run install:venv first
+      - sh: test -f "{{.SOURCE}}/amber/__main__.py" || test -f "{{.SOURCE}}/AMBER"
+        msg: AMBER source (amber/__main__.py or AMBER) not found in {{.SOURCE}}
+    cmds:
+      - '"{{.TASKFILE_DIR}}/install-package.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:
+    desc: Install AMBER from extracted SOURCE into a new uv-managed Python venv PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/amber/__main__.py" || test -f "{{.SOURCE}}/AMBER"
+        msg: AMBER source (amber/__main__.py or AMBER) not found in {{.SOURCE}}
+    cmds:
+      - task: install:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+          UV_FLAGS: '{{.UV_FLAGS}}'
+      - task: install:package
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  test:
+    desc: Run AMBER CLI help smoke test (optional PREFIX/BIN_DIR or PATH)
+    vars:
+      BIN_PREFIX: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/{{else if .PREFIX}}{{.PREFIX | clean}}/bin/{{end}}'
+    cmds:
+      - out=$("{{.BIN_PREFIX}}AMBER" -h) && case "$out" in *--bamfiles*) ;; *) false ;; esac
+
+  run:
+    desc: Run AMBER mapping-bias and aDNA damage analysis from BAMFILES TSV
+    vars:
+      OUTPUT: '{{.OUTPUT | default "amber"}}'
+    requires:
+      vars: [BAMFILES]
+    preconditions:
+      - sh: test -f "{{.BAMFILES}}"
+        msg: BAM file list {{.BAMFILES}} not found
+      - sh: '{{if .EXCLUDE}}test -f "{{.EXCLUDE}}"{{else}}true{{end}}'
+        msg: Contig exclusion file {{.EXCLUDE | default ""}} not found
+    cmds:
+      - AMBER --bamfiles "{{.BAMFILES}}" --output "{{.OUTPUT}}" {{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}

@@ -1,0 +1,14 @@
+version: '3'
+
+tasks:
+  preflight:
+    desc: Pre-push repository check running formatting/schema lint, workflow lint, and clean-tree verification
+    cmds:
+      - task: :ref:format-lint:lint
+        vars:
+          DEPENDABOT_FILES: '{{.DEPENDABOT_FILES}}'
+          RENOVATE_FILES: '{{.RENOVATE_FILES}}'
+          TASKFILE_GLOB: '{{.TASKFILE_GLOB}}'
+      - task: :ref:workflows:lint
+        if: test -d .github/workflows
+      - task: :ref:git:status:clean

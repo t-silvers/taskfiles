@@ -1,0 +1,121 @@
+version: '3'
+
+tasks:
+  doctor: command -v dsrc && out=$(dsrc 2>&1 || true) && case "$out" in *"DSRC - DNA Sequence Reads Compressor"*version:*) ;; *) false ;; esac
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 static DSRC release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "dsrc-%s-linux-x64-static.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/refresh-bio/DSRC/releases/download/v{{.VERSION}}/dsrc-linux-x64-static.tar.gz
+
+  download:source:
+    desc: Download refresh-bio/DSRC source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "dsrc-%s-source.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/refresh-bio/DSRC/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt dsrc executable from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bin/dsrc" || test -f "{{.SOURCE}}/dsrc"
+        msg: Prebuilt dsrc binary not found in {{.SOURCE}}/bin/dsrc or {{.SOURCE}}/dsrc
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - src="{{.SOURCE}}/bin/dsrc"; [ -f "$src" ] || src="{{.SOURCE}}/dsrc"; install -m 0755 -- "$src" "{{.PREFIX}}/bin/dsrc"
+
+  install:build:
+    desc: Compile and install DSRC from extracted SOURCE into new PREFIX (C++11 threads by default)
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/src/main.cpp"
+        msg: DSRC source (src/main.cpp) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" {{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}MAKEFILE="{{.MAKEFILE}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda dsrc into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"dsrc{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify dsrc prints its version and usage banner on stderr
+    cmds:
+      - out=$(dsrc 2>&1 || true) && case "$out" in *"DSRC - DNA Sequence Reads Compressor"*version:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run lossless FASTQ compress and decompress roundtrip smoke test with dsrc on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all DSRC version and roundtrip smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  compress:
+    desc: Compress FASTQ INPUT into DSRC archive OUTPUT (optional MODE 0-2, THREADS, CRC=true, LOSSY=true)
+    vars:
+      CRC: '{{.CRC | default "false"}}'
+      LOSSY: '{{.LOSSY | default "false"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: CRC
+          enum: ['true', 'false']
+        - name: LOSSY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: case "{{.MODE | default ""}}" in ''|0|1|2) true ;; *) false ;; esac
+        msg: MODE must be 0, 1, or 2 (got {{.MODE | default ""}})
+    cmds:
+      - dsrc c "-t{{.THREADS}}" {{if .MODE}}"-m{{.MODE}}" {{end}}{{if eq .CRC "true"}}-c {{end}}{{if eq .LOSSY "true"}}-l {{end}}{{.FLAGS}} "{{.INPUT}}" "{{.OUTPUT}}"
+
+  decompress:
+    desc: Decompress DSRC archive INPUT into FASTQ OUTPUT (or stdout via -s when OUTPUT is unset)
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input DSRC archive {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - '{{if .OUTPUT}}dsrc d "-t{{.THREADS}}" {{.FLAGS}} "{{.INPUT}}" "{{.OUTPUT}}"{{else}}dsrc d -s "-t{{.THREADS}}" {{.FLAGS}} "{{.INPUT}}"{{end}}'

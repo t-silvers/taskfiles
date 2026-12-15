@@ -1,0 +1,172 @@
+version: '3'
+
+tasks:
+  doctor: glab version
+
+  download:
+    desc: Download GitLab CLI (glab) prebuilt release tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.139.0"}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "glab_%s_%s.tar.gz" .VERSION .PLATFORM)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.com/gitlab-org/cli/-/releases/v{{.VERSION}}/downloads/glab_{{.VERSION}}_{{.PLATFORM}}.tar.gz
+
+  install:prebuilt:
+    desc: Install glab binary from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bin/glab" || test -f "{{.SOURCE}}/glab"
+        msg: glab binary not found in {{.SOURCE}}/bin/glab or {{.SOURCE}}/glab
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - |
+        bin="{{.SOURCE}}/bin/glab"
+        test -f "$bin" || bin="{{.SOURCE}}/glab"
+        mkdir -p -- "{{.PREFIX}}/bin"
+        install -m 0755 -- "$bin" "{{.PREFIX}}/bin/glab"
+
+  install:homebrew:
+    desc: Install glab via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} glab
+
+  install:conda:
+    desc: Install conda-forge glab into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"glab{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify glab version reports a glab version string on PATH
+    cmds:
+      - out=$(glab version) && case "$out" in *glab*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify glab --help prints usage information
+    cmds:
+      - out=$(glab --help) && case "$out" in *GitLab*) ;; *) false ;; esac
+
+  test:
+    desc: Run glab version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  api:
+    desc: Call a GitLab REST or GraphQL API ENDPOINT
+    silent: true
+    requires:
+      vars: [ENDPOINT]
+    cmds:
+      - glab api {{if .HOST}}--hostname "{{.HOST}}" {{end}}{{if .METHOD}}-X "{{.METHOD}}" {{end}}{{if .EXPR}}--output json --jq {{.EXPR | shellQuote}} {{end}}{{.FLAGS}} "{{.ENDPOINT}}"
+
+  auth:login:
+    desc: Authenticate glab with a GitLab host
+    interactive: true
+    cmds:
+      - glab auth login {{if .HOST}}--hostname "{{.HOST}}" {{end}}{{.FLAGS}}
+
+  auth:status:
+    desc: Show active glab authentication status
+    silent: true
+    cmds:
+      - glab auth status {{if .HOST}}--hostname "{{.HOST}}" {{else}}--all {{end}}{{.FLAGS}}
+
+  repo:clone:
+    desc: Clone GitLab repository REPO (optionally into DIR)
+    prompt: Clone {{.REPO}}{{if .DIR}} to {{.DIR}}{{end}}?
+    requires:
+      vars: [REPO]
+    cmds:
+      - glab repo clone "{{.REPO}}"{{if .DIR}} "{{.DIR}}"{{end}} {{.FLAGS}}
+
+  repo:view:
+    desc: View a GitLab repository (defaults to current Git remote or optional REPO)
+    cmds:
+      - glab repo view {{if .REPO}}"{{.REPO}}" {{end}}{{.FLAGS}}
+
+  mr:list:
+    desc: List merge requests (optional REPO)
+    silent: true
+    cmds:
+      - glab mr list {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}
+
+  mr:view:
+    desc: View merge request ID (optional REPO)
+    requires:
+      vars: [ID]
+    cmds:
+      - glab mr view "{{.ID}}" {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}
+
+  mr:create:
+    desc: Create a merge request (optional REPO, TITLE, TARGET)
+    interactive: true
+    cmds:
+      - glab mr create {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .TITLE}}--title "{{.TITLE}}" {{end}}{{if .TARGET}}--target-branch "{{.TARGET}}" {{end}}{{.FLAGS}}
+
+  issue:list:
+    desc: List issues (optional REPO)
+    silent: true
+    cmds:
+      - glab issue list {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}
+
+  issue:view:
+    desc: View issue ID (optional REPO)
+    requires:
+      vars: [ID]
+    cmds:
+      - glab issue view "{{.ID}}" {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}
+
+  issue:create:
+    desc: Create an issue (optional REPO, TITLE)
+    interactive: true
+    cmds:
+      - glab issue create {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .TITLE}}--title "{{.TITLE}}" {{end}}{{.FLAGS}}
+
+  ci:status:
+    desc: Show CI/CD pipeline status (optional REPO, BRANCH)
+    silent: true
+    cmds:
+      - glab ci status {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .BRANCH}}--branch "{{.BRANCH}}" {{end}}{{.FLAGS}}
+
+  ci:list:
+    desc: List CI/CD pipelines (optional REPO)
+    silent: true
+    cmds:
+      - glab ci list {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}
+
+  ci:view:
+    desc: Inspect CI/CD pipelines interactively (optional REPO, BRANCH)
+    interactive: true
+    cmds:
+      - glab ci view {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .BRANCH}}--branch "{{.BRANCH}}" {{end}}{{.FLAGS}}
+
+  ci:lint:
+    desc: Validate GitLab CI configuration (optional REPO, REF)
+    cmds:
+      - glab ci lint {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .REF}}--ref "{{.REF}}" {{end}}{{.FLAGS}}
+
+  ci:trace:
+    desc: Stream logs for CI/CD job JOB (optional REPO, BRANCH)
+    requires:
+      vars: [JOB]
+    cmds:
+      - glab ci trace "{{.JOB}}" {{if .REPO}}-R "{{.REPO}}" {{end}}{{if .BRANCH}}--branch "{{.BRANCH}}" {{end}}{{.FLAGS}}
+
+  release:list:
+    desc: List releases (optional REPO)
+    silent: true
+    cmds:
+      - glab release list {{if .REPO}}-R "{{.REPO}}" {{end}}{{.FLAGS}}

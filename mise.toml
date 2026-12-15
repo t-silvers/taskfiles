@@ -1,0 +1,17 @@
+min_version = "2026.9.7"
+
+[tools]
+bats = "latest"
+biome = "2.6.9"
+"pypi:check-jsonschema" = "latest"
+shellcheck = "latest"
+shfmt = "latest"
+task = "latest"
+uv = "latest"
+yq = "latest"
+
+[settings]
+experimental = true
+
+[settings.pypi]
+uvx = true

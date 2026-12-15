@@ -1,0 +1,114 @@
+version: '3'
+
+tasks:
+  doctor: pandoc --version
+
+  download:
+    desc: Download jgm/pandoc prebuilt release archive for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.14"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}{{if eq ARCH "arm64"}}arm64-macOS.zip{{else}}x86_64-macOS.zip{{end}}{{else if eq OS "windows"}}windows-x86_64.zip{{else}}{{OS}}-{{ARCH}}.tar.gz{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "pandoc-%s-%s" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - arm64-macOS.zip
+            - linux-amd64.tar.gz
+            - linux-arm64.tar.gz
+            - windows-x86_64.zip
+            - x86_64-macOS.zip
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/jgm/pandoc/releases/download/{{.VERSION}}/pandoc-{{.VERSION}}-{{.PLATFORM}}
+
+  install:prebuilt:
+    desc: Install extracted prebuilt pandoc binary and man page from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BIN: '{{.SOURCE}}/bin/pandoc'
+          MAN1: '{{.SOURCE}}/share/man/man1/pandoc.1'
+          NAME: pandoc
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Pandoc via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} pandoc
+
+  install:conda:
+    desc: Install conda-forge pandoc into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"pandoc{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify pandoc --version prints a pandoc version header on PATH
+    cmds:
+      - out=$(pandoc --version) && case "$out" in "pandoc "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify pandoc --help prints core document conversion flags on PATH
+    cmds:
+      - out=$(pandoc --help) && case "$out" in *--from=*--to=*--output=* | *--output=*--from=*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Markdown-to-HTML and file conversion smoke test with pandoc on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Pandoc version, help, and offline document conversion smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  convert:
+    desc: Convert INPUT document to OUTPUT (or stdout) with pandoc (optional FROM, TO, STANDALONE, PDF_ENGINE, CITEPROC, BIBLIOGRAPHY, CSL, LUA_FILTER, DEFAULTS)
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input document {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .BIBLIOGRAPHY}}test -f "{{.BIBLIOGRAPHY}}"{{else}}true{{end}}'
+        msg: Bibliography file {{.BIBLIOGRAPHY | default ""}} not found
+      - sh: '{{if .CSL}}test -f "{{.CSL}}"{{else}}true{{end}}'
+        msg: CSL style file {{.CSL | default ""}} not found
+      - sh: '{{if .DEFAULTS}}test -f "{{.DEFAULTS}}"{{else}}true{{end}}'
+        msg: Defaults YAML file {{.DEFAULTS | default ""}} not found
+      - sh: '{{if .LUA_FILTER}}test -f "{{.LUA_FILTER}}"{{else}}true{{end}}'
+        msg: Lua filter {{.LUA_FILTER | default ""}} not found
+      - sh: '{{if .REFERENCE_DOC}}test -f "{{.REFERENCE_DOC}}"{{else}}true{{end}}'
+        msg: Reference document {{.REFERENCE_DOC | default ""}} not found
+      - sh: '{{if .TEMPLATE}}test -f "{{.TEMPLATE}}"{{else}}true{{end}}'
+        msg: Template file {{.TEMPLATE | default ""}} not found
+    cmds:
+      - pandoc {{if .FROM}}--from "{{.FROM}}" {{end}}{{if .TO}}--to "{{.TO}}" {{end}}{{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if eq (.STANDALONE | default "") "true"}}--standalone {{end}}{{if eq (.EMBED_RESOURCES | default "") "true"}}--embed-resources {{end}}{{if eq (.TOC | default "") "true"}}--toc {{end}}{{if .PDF_ENGINE}}--pdf-engine "{{.PDF_ENGINE}}" {{end}}{{if eq (.CITEPROC | default "") "true"}}--citeproc {{end}}{{if .BIBLIOGRAPHY}}--bibliography "{{.BIBLIOGRAPHY}}" {{end}}{{if .CSL}}--csl "{{.CSL}}" {{end}}{{if .LUA_FILTER}}--lua-filter "{{.LUA_FILTER}}" {{end}}{{if .DEFAULTS}}--defaults "{{.DEFAULTS}}" {{end}}{{if .REFERENCE_DOC}}--reference-doc "{{.REFERENCE_DOC}}" {{end}}{{if .TEMPLATE}}--template "{{.TEMPLATE}}" {{end}}{{if .RESOURCE_PATH}}--resource-path "{{.RESOURCE_PATH}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  formats:input:
+    desc: List input document formats supported by pandoc
+    silent: true
+    cmds:
+      - pandoc --list-input-formats
+
+  formats:output:
+    desc: List output document formats supported by pandoc
+    silent: true
+    cmds:
+      - pandoc --list-output-formats

@@ -1,0 +1,83 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin, linux]
+    cmds:
+      - '{{if eq OS "darwin"}}sysctl -n kern.ostype{{else}}sysctl -n kernel.ostype{{end}}'
+
+  test:read:
+    desc: Verify sysctl reads the OS type kernel parameter on PATH
+    platforms: [darwin, linux]
+    cmds:
+      - out=$({{if eq OS "darwin"}}sysctl -n -- kern.ostype{{else}}sysctl -n -- kernel.ostype{{end}}) && test -n "$out"
+
+  test:hardware:
+    desc: Verify macOS sysctl hardware CPU and memory queries return positive integers
+    platforms: [darwin]
+    cmds:
+      - |
+        for key in hw.physicalcpu hw.logicalcpu hw.memsize; do
+          val=$(sysctl -n -- "$key")
+          case "$val" in
+            ""|*[!0-9]*) exit 1 ;;
+            *) test "$val" -gt 0 ;;
+          esac
+        done
+
+  test:
+    desc: Run read-only sysctl kernel parameter and macOS hardware query verification tests
+    platforms: [darwin, linux]
+    cmds:
+      - task: test:read
+      - task: test:hardware
+
+  get:
+    desc: Read a single kernel parameter KEY via sysctl without mutating kernel state (optional SHOW_KEY=true)
+    platforms: [darwin, linux]
+    silent: true
+    requires:
+      vars: [KEY]
+    preconditions:
+      - sh: case {{.KEY | default "" | shellQuote}} in -*|*=*) false ;; *) true ;; esac
+        msg: KEY must be a read-only sysctl name without leading '-' or '='
+    cmds:
+      - sysctl {{if ne (.SHOW_KEY | default "") "true"}}-n {{end}}{{.FLAGS}} -- "{{.KEY}}"
+
+  cores:
+    desc: Print macOS CPU core count via sysctl (KIND defaults to physical; set KIND=logical for logical CPUs)
+    platforms: [darwin]
+    silent: true
+    vars:
+      KIND: '{{.KIND | default "physical"}}'
+    requires:
+      vars:
+        - name: KIND
+          enum: [physical, logical]
+    cmds:
+      - sysctl -n -- {{if eq .KIND "logical"}}hw.logicalcpu{{else}}hw.physicalcpu{{end}}
+
+  memory:
+    desc: Print macOS memory size in bytes via sysctl (KIND defaults to total; set KIND=usable for hw.memsize_usable)
+    platforms: [darwin]
+    silent: true
+    vars:
+      KIND: '{{.KIND | default "total"}}'
+    requires:
+      vars:
+        - name: KIND
+          enum: [total, usable]
+    cmds:
+      - sysctl -n -- {{if eq .KIND "usable"}}hw.memsize_usable{{else}}hw.memsize{{end}}
+
+  memory:budget:
+    desc: Print macOS integer MiB memory sizing heuristic as PERCENT (default 80) of hw.memsize_usable
+    platforms: [darwin]
+    silent: true
+    vars:
+      PERCENT: '{{.PERCENT | default "80"}}'
+    preconditions:
+      - sh: case "{{.PERCENT}}" in ""|*[!0-9]*) false ;; *) test "{{.PERCENT}}" -ge 1 && test "{{.PERCENT}}" -le 100 ;; esac
+        msg: PERCENT must be an integer between 1 and 100
+    cmds:
+      - sysctl -n -- hw.memsize_usable | awk -v perc="{{.PERCENT}}" '{print int($1 * perc / 100 / 1048576)}'

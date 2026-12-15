@@ -1,0 +1,71 @@
+version: '3'
+
+tasks:
+  doctor: contig_info.sh -V
+
+  download:
+    desc: Download contig_info source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "contig_info-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2Fcontig_info/repository/archive.tar.gz
+
+  install:prebuilt:
+    desc: Install contig_info.sh from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: contig_info.sh
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/contig_info.sh'
+
+  test:version:
+    desc: Verify contig_info.sh version output on PATH
+    cmds:
+      - out=$(contig_info.sh -V) && test -n "$out"
+
+  test:help:
+    desc: Verify contig_info.sh help output on PATH
+    cmds:
+      - out=$(contig_info.sh -h) && case "$out" in *contig_info*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional assembly statistics smoke test on PATH (requires gawk, bc, GNU mktemp)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all contig_info verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  stats:
+    desc: Estimate assembly contiguity and base statistics from FASTA INPUT (pass TSV=true, MIN_LEN, GENOME_SIZE)
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTA {{.INPUT}} not found
+    cmds:
+      - contig_info.sh {{if .MIN_LEN}}-m "{{.MIN_LEN}}" {{end}}{{if .GENOME_SIZE}}-g "{{.GENOME_SIZE}}" {{end}}{{if eq .TSV "true"}}-t {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  residues:
+    desc: Estimate per-contig nucleotide composition and GC Mann-Whitney p-values from FASTA INPUT
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTA {{.INPUT}} not found
+    cmds:
+      - contig_info.sh -r {{if .MIN_LEN}}-m "{{.MIN_LEN}}" {{end}}{{if eq .TSV "true"}}-t {{end}}{{.FLAGS}} "{{.INPUT}}"

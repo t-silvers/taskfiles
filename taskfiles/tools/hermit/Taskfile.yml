@@ -1,0 +1,157 @@
+version: '3'
+
+tasks:
+  doctor: hermit version
+
+  download:
+    desc: Download cashapp/hermit prebuilt gzipped binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.56.1"}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "hermit-%s-%s.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - darwin-amd64
+            - darwin-arm64
+            - linux-amd64
+            - linux-arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/cashapp/hermit/releases/download/v{{.VERSION}}/hermit-{{.PLATFORM}}.gz
+
+  download:installer:
+    desc: Download cashapp/hermit install.sh script for VERSION to OUTPUT for review before running
+    vars:
+      VERSION: '{{.VERSION | default "0.56.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "hermit-install-%s.sh" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/cashapp/hermit/releases/download/v{{.VERSION}}/install.sh
+
+  install:prebuilt:
+    desc: Install decompressed hermit binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: hermit
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install hermit via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} hermit
+
+  test:version:
+    desc: Verify hermit version prints a version string on PATH
+    cmds:
+      - out=$(hermit version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify hermit --help lists core subcommands
+    cmds:
+      - out=$(hermit --help) && case "$out" in *init*search*info*validate*) ;; *) false ;; esac
+
+  test:
+    desc: Run hermit version and help smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  init:
+    desc: Initialize a Hermit project environment in DIR (defaults to current directory)
+    preconditions:
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Target directory {{.DIR | default ""}} not found
+    cmds:
+      - hermit init {{.FLAGS}}{{if .DIR}} "{{.DIR}}"{{end}}
+
+  status:
+    desc: Show status of the active Hermit environment
+    silent: true
+    cmds:
+      - hermit status {{.FLAGS}}
+
+  list:
+    desc: List packages installed in the active Hermit environment
+    silent: true
+    cmds:
+      - hermit list {{.FLAGS}}
+
+  search:
+    desc: Search available Hermit packages (optional QUERY)
+    silent: true
+    cmds:
+      - hermit search {{.FLAGS}}{{if .QUERY}} -- {{.QUERY | default "" | shellQuote}}{{end}}
+
+  info:
+    desc: Display manifest details for Hermit PACKAGES
+    silent: true
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - hermit info {{.FLAGS}} {{.PACKAGES}}
+
+  install:
+    desc: Install PACKAGES into the active Hermit environment
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - hermit install {{.FLAGS}} {{.PACKAGES}}
+
+  uninstall:
+    desc: Uninstall PACKAGES from the active Hermit environment
+    prompt: Uninstall Hermit package(s) {{.PACKAGES}}?
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - hermit uninstall {{.FLAGS}} {{.PACKAGES}}
+
+  upgrade:
+    desc: Upgrade packages in the active Hermit environment (optional PACKAGES)
+    cmds:
+      - hermit upgrade {{.FLAGS}} {{.PACKAGES}}
+
+  update:
+    desc: Sync configured Hermit package manifest sources
+    cmds:
+      - hermit update {{.FLAGS}}
+
+  env:
+    desc: Display environment variables managed by the active Hermit environment
+    silent: true
+    cmds:
+      - hermit env {{.FLAGS}}
+
+  validate:env:
+    desc: Verify a Hermit environment configuration
+    cmds:
+      - hermit validate env {{.FLAGS}}{{if .DIR}} "{{.DIR}}"{{end}}
+
+  validate:source:
+    desc: Validate a Hermit package manifest SOURCE directory or URL
+    requires:
+      vars: [SOURCE]
+    cmds:
+      - hermit validate source {{.FLAGS}} "{{.SOURCE}}"
+
+  shell-hooks:
+    desc: Install or print Hermit shell auto-activation hooks (optional SHELL_NAME and PRINT=true)
+    preconditions:
+      - sh: '{{if .SHELL_NAME}}case "{{.SHELL_NAME}}" in bash|fish|zsh) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: SHELL_NAME must be one of bash, fish, or zsh
+    cmds:
+      - hermit shell-hooks {{if .SHELL_NAME}}--{{.SHELL_NAME}} {{end}}{{if eq (.PRINT | default "") "true"}}--print {{end}}{{.FLAGS}}
+
+  gc:
+    desc: Remove unused Hermit packages and cached downloads
+    cmds:
+      - hermit gc {{.FLAGS}}

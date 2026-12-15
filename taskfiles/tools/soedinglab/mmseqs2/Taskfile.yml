@@ -1,0 +1,174 @@
+version: '3'
+
+tasks:
+  doctor: mmseqs version
+
+  download:prebuilt:
+    desc: Download prebuilt soedinglab/MMseqs2 tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "20-ae60e"}}'
+      TARGET: '{{if .TARGET}}{{.TARGET}}{{else if eq OS "darwin"}}osx-universal{{else if eq ARCH "arm64"}}linux-arm64{{else if eq ARCH "ppc64le"}}linux-ppc64le-power9{{else}}linux-avx2{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "mmseqs-%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - linux-avx2
+            - linux-avx2-64bit
+            - linux-sse41
+            - linux-sse2
+            - linux-arm64
+            - linux-gpu
+            - linux-gpu-cuda13
+            - linux-gpu-arm64
+            - linux-ppc64le-power9
+            - osx-universal
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/soedinglab/MMseqs2/releases/download/{{.VERSION}}/mmseqs-{{.TARGET}}.tar.gz
+
+  download:source:
+    desc: Download soedinglab/MMseqs2 source archive tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "20-ae60e"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "MMseqs2-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/soedinglab/MMseqs2/archive/refs/tags/{{.VERSION}}.tar.gz
+
+  download:userguide:
+    desc: Download latest MMseqs2 PDF user guide from mmseqs.com to OUTPUT
+    vars:
+      OUTPUT: '{{.OUTPUT | default "userguide.pdf"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://mmseqs.com/latest/userguide.pdf
+
+  install:prebuilt:
+    desc: Install extracted prebuilt MMseqs2 tree from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/mmseqs"
+        msg: Prebuilt mmseqs binary not found at {{.SOURCE}}/bin/mmseqs
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:build:
+    desc: Build and install MMseqs2 from extracted SOURCE into new PREFIX via CMake
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cmake
+        msg: cmake not found
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt" && test -f "{{.SOURCE}}/src/mmseqs.cpp"
+        msg: MMseqs2 source (CMakeLists.txt and src/mmseqs.cpp) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" SIMD="{{.SIMD}}" MPI="{{.MPI}}" INT64_IDS="{{.INT64_IDS}}" GPU="{{.GPU}}" REQUIRE_OPENMP="{{.REQUIRE_OPENMP}}" VERSION_OVERRIDE="{{.VERSION_OVERRIDE}}" {{if .CMAKE_FLAGS}}CMAKE_FLAGS={{.CMAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda mmseqs2 into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"mmseqs2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install MMseqs2 via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} mmseqs2
+
+  test:version:
+    desc: Verify mmseqs version prints a non-empty version string on PATH
+    cmds:
+      - out=$(mmseqs version) && test -n "$out"
+
+  test:help:
+    desc: Verify mmseqs -h prints CLI usage and workflow commands on PATH
+    cmds:
+      - out=$(mmseqs -h) && case "$out" in *MMseqs2*easy-search*easy-cluster*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional createdb, easy-search, and easy-cluster smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all MMseqs2 verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  createdb:
+    desc: Convert FASTA/FASTQ INPUTS (or stdin) into an MMseqs2 sequence database OUTPUT
+    requires:
+      vars: [INPUTS, OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - mmseqs createdb {{if .DBTYPE}}--dbtype "{{.DBTYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} {{.INPUTS}} "{{.OUTPUT}}"
+
+  easy-search:
+    desc: Search QUERY FASTA/FASTQ against TARGET FASTA/FASTQ or DB into OUTPUT using TMP_DIR
+    requires:
+      vars: [OUTPUT, QUERY, TARGET, TMP_DIR]
+    preconditions:
+      - sh: test -f "{{.QUERY}}" || test "{{.QUERY}}" = "stdin"
+        msg: Query file {{.QUERY}} not found
+      - sh: test -e "{{.TARGET}}" || test -e "{{.TARGET}}.dbtype"
+        msg: Target FASTA or MMseqs2 database {{.TARGET}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: test -d "{{.TMP_DIR | clean | dir}}"
+        msg: Create temporary parent directory {{.TMP_DIR | clean | dir}} first
+    cmds:
+      - mmseqs easy-search "{{.QUERY}}" "{{.TARGET}}" "{{.OUTPUT}}" "{{.TMP_DIR}}" {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .SENSITIVITY}}-s "{{.SENSITIVITY}}" {{end}}{{if .SEARCH_TYPE}}--search-type "{{.SEARCH_TYPE}}" {{end}}{{if .FORMAT_OUTPUT}}--format-output "{{.FORMAT_OUTPUT}}" {{end}}{{.FLAGS}}
+
+  easy-cluster:
+    desc: Cluster INPUT FASTA/FASTQ into OUTPUT_PREFIX via cascaded clustering using TMP_DIR
+    requires:
+      vars: [INPUT, OUTPUT_PREFIX, TMP_DIR]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT_PREFIX | clean | dir}}"
+        msg: Create output directory {{.OUTPUT_PREFIX | clean | dir}} first
+      - sh: test -d "{{.TMP_DIR | clean | dir}}"
+        msg: Create temporary parent directory {{.TMP_DIR | clean | dir}} first
+    cmds:
+      - mmseqs easy-cluster "{{.INPUT}}" "{{.OUTPUT_PREFIX}}" "{{.TMP_DIR}}" {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .MIN_SEQ_ID}}--min-seq-id "{{.MIN_SEQ_ID}}" {{end}}{{if .COVERAGE}}-c "{{.COVERAGE}}" {{end}}{{if .COV_MODE}}--cov-mode "{{.COV_MODE}}" {{end}}{{.FLAGS}}
+
+  easy-linclust:
+    desc: Cluster INPUT FASTA/FASTQ in linear time into OUTPUT_PREFIX using TMP_DIR
+    requires:
+      vars: [INPUT, OUTPUT_PREFIX, TMP_DIR]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT_PREFIX | clean | dir}}"
+        msg: Create output directory {{.OUTPUT_PREFIX | clean | dir}} first
+      - sh: test -d "{{.TMP_DIR | clean | dir}}"
+        msg: Create temporary parent directory {{.TMP_DIR | clean | dir}} first
+    cmds:
+      - mmseqs easy-linclust "{{.INPUT}}" "{{.OUTPUT_PREFIX}}" "{{.TMP_DIR}}" {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .MIN_SEQ_ID}}--min-seq-id "{{.MIN_SEQ_ID}}" {{end}}{{if .COVERAGE}}-c "{{.COVERAGE}}" {{end}}{{if .COV_MODE}}--cov-mode "{{.COV_MODE}}" {{end}}{{.FLAGS}}

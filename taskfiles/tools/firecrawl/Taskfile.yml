@@ -1,0 +1,154 @@
+version: '3'
+
+tasks:
+  doctor: command -v pdf2md && command -v detect-pdf
+
+  install:cargo:
+    desc: Install firecrawl/pdf-inspector CLI binaries (pdf2md and detect-pdf) via cargo (set OCR=true for --features ocr)
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo not found
+      - sh: '{{if .PREFIX}}test -z "${DESTDIR:-}"{{else}}true{{end}}'
+        msg: Unset DESTDIR before installing pdf-inspector into {{.PREFIX | default ""}}
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install --locked {{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{if eq .OCR "true"}}--features ocr {{end}}{{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} pdf-inspector
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install pdf-inspector Python bindings via uv
+    vars:
+      PACKAGES: '"pdf-inspector{{if .VERSION}}=={{.VERSION}}{{end}}"'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating pdf-inspector venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '{{.PACKAGES}}'
+          PYTHON: '{{.PREFIX}}'
+
+  download:pdfium:
+    desc: Download firecrawl/pdfium-rs native tarball and SHA256SUMS for TAG and PLATFORM into OUTDIR
+    vars:
+      TAG: '{{.TAG | default "native-v7988"}}'
+      DEFAULT_OS: '{{if eq OS "darwin"}}mac{{else}}{{OS}}{{end}}'
+      DEFAULT_ARCH: '{{if eq ARCH "amd64"}}x64{{else}}{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" .DEFAULT_OS .DEFAULT_ARCH)}}'
+      OUTDIR: '{{.OUTDIR | default "." | clean}}'
+      ASSET: firecrawl-pdfium-{{.PLATFORM}}.tgz
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [linux-x64, linux-arm64, mac-arm64, mac-x64, win-x64]
+    preconditions:
+      - sh: test -d "{{.OUTDIR}}"
+        msg: Create output directory {{.OUTDIR}} first
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTDIR}}/{{.ASSET}}'
+          URL: https://github.com/firecrawl/pdfium-rs/releases/download/{{.TAG}}/{{.ASSET}}
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTDIR}}/SHA256SUMS'
+          URL: https://github.com/firecrawl/pdfium-rs/releases/download/{{.TAG}}/SHA256SUMS
+
+  download:onnxruntime:
+    desc: Download Microsoft ONNX Runtime release tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.27.0"}}'
+      DEFAULT_PLATFORM: '{{if eq OS "darwin"}}osx-{{ARCH}}{{else if eq ARCH "arm64"}}linux-aarch64{{else if eq ARCH "amd64"}}linux-x64{{else}}{{OS}}-{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default .DEFAULT_PLATFORM}}'
+      OUTPUT: '{{.OUTPUT | default (printf "onnxruntime-%s-%s.tgz" .PLATFORM .VERSION)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [linux-x64, linux-aarch64, osx-arm64]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/microsoft/onnxruntime/releases/download/v{{.VERSION}}/onnxruntime-{{.PLATFORM}}-{{.VERSION}}.tgz
+
+  install:pdfium:
+    desc: Verify optional SHA256SUMS and extract downloaded Firecrawl PDFium ARCHIVE into new PREFIX
+    requires:
+      vars: [ARCHIVE, PREFIX]
+    preconditions:
+      - sh: test -f "{{.ARCHIVE}}"
+        msg: PDFium archive {{.ARCHIVE}} not found
+      - sh: '{{if .SHA256SUMS}}test -f "{{.SHA256SUMS}}"{{else}}true{{end}}'
+        msg: Checksum file {{.SHA256SUMS | default ""}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - SHA256SUMS="{{.SHA256SUMS}}" "{{.TASKFILE_DIR}}/install-pdfium.sh" "{{.ARCHIVE}}" "{{.PREFIX}}"
+
+  install:onnxruntime:
+    desc: Extract downloaded ONNX Runtime ARCHIVE into new PREFIX
+    requires:
+      vars: [ARCHIVE, PREFIX]
+    preconditions:
+      - sh: test -f "{{.ARCHIVE}}"
+        msg: ONNX Runtime archive {{.ARCHIVE}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-onnxruntime.sh" "{{.ARCHIVE}}" "{{.PREFIX}}"'
+
+  test:help:
+    desc: Verify pdf2md and detect-pdf CLI usage output on PATH
+    cmds:
+      - out=$(pdf2md --help 2>&1 || true) && case "$out" in *--select-pages*--ocr*) ;; *) false ;; esac
+      - out=$(detect-pdf --help 2>&1 || true) && case "$out" in *--json*--analyze*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline text-PDF classification and Markdown extraction smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all firecrawl/pdf-inspector CLI help and extraction smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  detect:
+    desc: Classify PDF INPUT (TextBased, Scanned, ImageBased, or Mixed) via detect-pdf
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input PDF {{.INPUT}} not found
+    cmds:
+      - detect-pdf {{if eq .JSON "true"}}--json {{end}}{{if eq .ANALYZE "true"}}--analyze {{end}}{{.FLAGS}} -- "{{.INPUT}}"
+
+  convert:
+    desc: Convert PDF INPUT to Markdown or JSON via pdf2md (optional OUTPUT, OCR, PDFIUM_LIB_PATH, ORT_DYLIB_PATH)
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input PDF {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .OCR}}case "{{.OCR}}" in off | auto | force) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: OCR must be one of off, auto, or force
+      - sh: '{{if .PDFIUM_LIB_PATH}}test -f "{{.PDFIUM_LIB_PATH}}"{{else}}true{{end}}'
+        msg: PDFIUM_LIB_PATH {{.PDFIUM_LIB_PATH | default ""}} not found
+      - sh: '{{if .ORT_DYLIB_PATH}}test -f "{{.ORT_DYLIB_PATH}}"{{else}}true{{end}}'
+        msg: ORT_DYLIB_PATH {{.ORT_DYLIB_PATH | default ""}} not found
+    cmds:
+      - '{{if .PDFIUM_LIB_PATH}}PDFIUM_LIB_PATH="{{.PDFIUM_LIB_PATH}}" {{end}}{{if .ORT_DYLIB_PATH}}ORT_DYLIB_PATH="{{.ORT_DYLIB_PATH}}" {{end}}pdf2md {{if eq .JSON "true"}}--json {{end}}{{if eq .ITEMS_JSON "true"}}--items-json {{end}}{{if eq .RAW "true"}}--raw {{end}}{{if eq .COMPACT "true"}}--compact {{end}}{{if eq .PAGES "true"}}--pages {{end}}{{if .SELECT_PAGES}}--select-pages "{{.SELECT_PAGES}}" {{end}}{{if .OCR}}--ocr "{{.OCR}}" {{end}}{{.FLAGS}} -- "{{.INPUT}}"{{if .OUTPUT}} "{{.OUTPUT}}"{{end}}'

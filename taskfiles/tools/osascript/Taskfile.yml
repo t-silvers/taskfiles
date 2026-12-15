@@ -1,0 +1,102 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - osascript -e 'version of AppleScript'
+
+  test:languages:
+    desc: Verify osalang lists installed AppleScript and JavaScript OSA components on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(osalang) && case "$out" in *AppleScript*JavaScript* | *JavaScript*AppleScript*) ;; *) false ;; esac
+
+  test:eval:
+    desc: Verify osascript evaluates AppleScript and passes positional argv safely
+    platforms: [darwin]
+    cmds:
+      - out=$(osascript -e 'on run argv' -e 'return item 1 of argv' -e 'end run' -- "osascript-ok") && test "$out" = "osascript-ok"
+
+  test:jxa:
+    desc: Verify osascript evaluates JavaScript for Automation (JXA) with -l JavaScript
+    platforms: [darwin]
+    cmds:
+      - out=$(osascript -l JavaScript -e 'function run(argv) { return argv[0]; }' -- "jxa-ok") && test "$out" = "jxa-ok"
+
+  test:
+    desc: Run macOS osascript OSA language, AppleScript, and JXA verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:languages
+      - task: test:eval
+      - task: test:jxa
+
+  languages:
+    desc: List installed macOS Open Scripting Architecture languages (optional LONG=true)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - osalang {{if eq (.LONG | default "") "true"}}-L {{end}}{{.FLAGS}}
+
+  eval:
+    desc: Evaluate an inline OSA SCRIPT expression via osascript (optional SCRIPT_LANG, OUTPUT_STYLE, args after --)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [SCRIPT]
+    cmds:
+      - osascript {{if .SCRIPT_LANG}}-l "{{.SCRIPT_LANG}}" {{end}}{{if .OUTPUT_STYLE}}-s "{{.OUTPUT_STYLE}}" {{end}}{{.FLAGS}} -e {{.SCRIPT | default "" | shellQuote}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  run:
+    desc: Execute an OSA script FILE (.applescript, .scpt, or .js) via osascript (optional SCRIPT_LANG, OUTPUT_STYLE, args after --)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: OSA script file {{.FILE}} not found
+    cmds:
+      - osascript {{if .SCRIPT_LANG}}-l "{{.SCRIPT_LANG}}" {{end}}{{if .OUTPUT_STYLE}}-s "{{.OUTPUT_STYLE}}" {{end}}{{.FLAGS}} -- "{{.FILE}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  compile:
+    desc: Compile plain-text OSA script INPUT into OUTPUT (.scpt, .scptd, or .app) via osacompile (optional SCRIPT_LANG, EXECUTE_ONLY=true)
+    platforms: [darwin]
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Source script {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - osacompile {{if .SCRIPT_LANG}}-l "{{.SCRIPT_LANG}}" {{end}}{{if eq (.EXECUTE_ONLY | default "") "true"}}-x {{end}}{{.FLAGS}} -o "{{.OUTPUT}}" "{{.INPUT}}"
+
+  decompile:
+    desc: Print decompiled source of a compiled OSA script FILE via osadecompile
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Compiled script {{.FILE}} not found
+    cmds:
+      - osadecompile "{{.FILE}}"
+
+  quit-app:
+    desc: Request a graceful quit for macOS GUI application APP via AppleScript
+    platforms: [darwin]
+    requires:
+      vars: [APP]
+    cmds:
+      - osascript -e 'on run argv' -e 'tell application (item 1 of argv) to quit' -e 'end run' -- "{{.APP}}"
+
+  notify:
+    desc: Display a macOS desktop notification with MESSAGE (optional TITLE and SUBTITLE)
+    platforms: [darwin]
+    requires:
+      vars: [MESSAGE]
+    cmds:
+      - osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)' -e 'end run' -- {{.MESSAGE | shellQuote}} {{.TITLE | default "" | shellQuote}} {{.SUBTITLE | default "" | shellQuote}}

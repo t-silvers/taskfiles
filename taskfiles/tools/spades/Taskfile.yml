@@ -1,0 +1,131 @@
+version: '3'
+
+tasks:
+  doctor: spades.py --version
+
+  download:prebuilt:
+    desc: Download prebuilt ablab/spades tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.3.0"}}'
+      TARGET: '{{if .TARGET}}{{.TARGET}}{{else if and (eq OS "linux") (eq ARCH "amd64")}}Linux{{else if and (eq OS "darwin") (eq ARCH "arm64")}}Darwin-arm64{{else if and (eq OS "darwin") (eq ARCH "amd64")}}Darwin-x86_64{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "SPAdes-%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - Linux
+            - Darwin-arm64
+            - Darwin-x86_64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/ablab/spades/releases/download/v{{.VERSION}}/SPAdes-{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  download:source:
+    desc: Download ablab/spades source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.3.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "SPAdes-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/ablab/spades/releases/download/v{{.VERSION}}/SPAdes-{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt SPAdes tree from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/spades.py" && test -x "{{.SOURCE}}/bin/spades-core" && test -f "{{.SOURCE}}/share/spades/VERSION"
+        msg: Prebuilt SPAdes files (bin/spades.py, bin/spades-core, share/spades/VERSION) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:build:
+    desc: Build and install SPAdes from extracted SOURCE into new PREFIX via CMake
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cmake
+        msg: cmake not found
+      - sh: test -f "{{.SOURCE}}/src/CMakeLists.txt" && test -f "{{.SOURCE}}/VERSION"
+        msg: SPAdes source (src/CMakeLists.txt and VERSION) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" BUILD_TYPE="{{.BUILD_TYPE}}" PROJECTS="{{.PROJECTS}}" MAX_K="{{.MAX_K}}" {{if .CMAKE_FLAGS}}CMAKE_FLAGS={{.CMAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda spades into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"spades{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install SPAdes via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} spades
+
+  test:version:
+    desc: Verify spades.py --version reports a SPAdes version on PATH
+    cmds:
+      - out=$(spades.py --version) && case "$out" in "SPAdes genome assembler v"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify spades.py --help prints core assembly options on PATH
+    cmds:
+      - out=$(spades.py --help) && case "$out" in *--isolate*--meta*--threads*--test*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run SPAdes built-in toy dataset assembly smoke test in a temporary directory
+    cmds:
+      - THREADS="{{.THREADS}}" "{{.TASKFILE_DIR}}/test-smoke.sh"
+
+  test:
+    desc: Run SPAdes version, help, and built-in toy dataset smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  assemble:
+    desc: Run SPAdes de novo genome assembly writing outputs to OUT_DIR
+    requires:
+      vars: [OUT_DIR]
+    preconditions:
+      - sh: test -d "{{.OUT_DIR | clean | dir}}"
+        msg: Create OUT_DIR parent directory {{.OUT_DIR | clean | dir}} first
+      - sh: '{{if .TMP_DIR}}test -d "{{.TMP_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create TMP_DIR parent directory {{.TMP_DIR | default "" | clean | dir}} first
+      - sh: '{{if .MODE}}case "{{.MODE}}" in isolate|meta|rna|plasmid|sc|bio|metaviral|metaplasmid|rnaviral|corona|sewage|iontorrent) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: Unsupported MODE {{.MODE | default ""}}
+      - sh: '{{if or .PE1 .PE2}}test -n "{{.PE1}}" && test -n "{{.PE2}}" && test -f "{{.PE1}}" && test -f "{{.PE2}}"{{else}}true{{end}}'
+        msg: Provide both existing PE1 and PE2 paired-end read files
+      - sh: '{{if .INTERLEAVED}}test -f "{{.INTERLEAVED}}"{{else}}true{{end}}'
+        msg: Interleaved reads file {{.INTERLEAVED | default ""}} not found
+      - sh: '{{if .SINGLE}}test -f "{{.SINGLE}}"{{else}}true{{end}}'
+        msg: Single-end reads file {{.SINGLE | default ""}} not found
+      - sh: '{{if .DATASET}}test -f "{{.DATASET}}"{{else}}true{{end}}'
+        msg: Dataset YAML file {{.DATASET | default ""}} not found
+      - sh: '{{if .NANOPORE}}test -f "{{.NANOPORE}}"{{else}}true{{end}}'
+        msg: Nanopore reads file {{.NANOPORE | default ""}} not found
+      - sh: '{{if .PACBIO}}test -f "{{.PACBIO}}"{{else}}true{{end}}'
+        msg: PacBio reads file {{.PACBIO | default ""}} not found
+      - sh: '{{if or .PE1 .INTERLEAVED .SINGLE .DATASET .RESTART_FROM (eq (.CONTINUE | default "") "true") .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide read inputs (PE1/PE2, INTERLEAVED, SINGLE, DATASET), RESTART_FROM/CONTINUE, or CLI_ARGS after --
+    cmds:
+      - spades.py {{if .MODE}}--{{.MODE}} {{end}}{{if .PE1}}-1 "{{.PE1}}" -2 "{{.PE2}}" {{end}}{{if .INTERLEAVED}}--12 "{{.INTERLEAVED}}" {{end}}{{if .SINGLE}}-s "{{.SINGLE}}" {{end}}{{if .DATASET}}--dataset "{{.DATASET}}" {{end}}{{if .NANOPORE}}--nanopore "{{.NANOPORE}}" {{end}}{{if .PACBIO}}--pacbio "{{.PACBIO}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .MEMORY}}-m "{{.MEMORY}}" {{end}}{{if .KMERS}}-k "{{.KMERS}}" {{end}}{{if .COV_CUTOFF}}--cov-cutoff "{{.COV_CUTOFF}}" {{end}}{{if .TMP_DIR}}--tmp-dir "{{.TMP_DIR}}" {{end}}{{if eq (.CAREFUL | default "") "true"}}--careful {{end}}{{if eq (.ONLY_ASSEMBLER | default "") "true"}}--only-assembler {{end}}{{if eq (.ONLY_ERROR_CORRECTION | default "") "true"}}--only-error-correction {{end}}{{if eq (.CONTINUE | default "") "true"}}--continue {{end}}{{if .RESTART_FROM}}--restart-from "{{.RESTART_FROM}}" {{end}}{{.FLAGS}} -o "{{.OUT_DIR}}" {{.CLI_ARGS}}

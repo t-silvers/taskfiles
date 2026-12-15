@@ -1,0 +1,95 @@
+version: '3'
+
+tasks:
+  doctor: out=$(multivcfanalyzer --help) && case "$out" in *MultiVCFAnalyzer*) ;; *) false ;; esac
+
+  download:
+    desc: Download alexherbig/MultiVCFAnalyzer release JAR for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.89.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "MultiVCFAnalyzer-%s.jar" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/alexherbig/MultiVCFAnalyzer/releases/download/v{{.VERSION}}/MultiVCFAnalyzer-{{.VERSION}}.jar
+
+  install:prebuilt:
+    desc: Install downloaded MultiVCFAnalyzer JAR SOURCE and multivcfanalyzer POSIX wrapper into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: MultiVCFAnalyzer JAR {{.SOURCE}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda multivcfanalyzer (with OpenJDK) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"multivcfanalyzer{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify multivcfanalyzer --help reports a version banner on PATH
+    cmds:
+      - out=$(multivcfanalyzer --help) && case "$out" in *"MultiVCFAnalyzer - "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify multivcfanalyzer --help prints the strict positional argument list on PATH
+    cmds:
+      - out=$(multivcfanalyzer --help) && case "$out" in *"Reference genome fasta file"*"Minimal genotyping quality"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline MultiVCFAnalyzer SNP calling smoke test on gzipped GATK-style VCFs on PATH
+    preconditions:
+      - sh: command -v gzip
+        msg: gzip not found (MultiVCFAnalyzer requires .vcf.gz inputs)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all MultiVCFAnalyzer version, help, and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Filter and combine gzipped GATK UnifiedGenotyper VCFs against REF into OUTDIR (pass .vcf.gz paths via VCFS or after --)
+    vars:
+      SNPEFF: '{{.SNPEFF | default "NA"}}'
+      GFF: '{{.GFF | default "NA"}}'
+      WRITE_FREQ: '{{.WRITE_FREQ | default "T"}}'
+      MIN_QUAL: '{{.MIN_QUAL | default "30"}}'
+      MIN_COV: '{{.MIN_COV | default "3"}}'
+      MIN_HOM_FREQ: '{{.MIN_HOM_FREQ | default "0.9"}}'
+      MIN_HET_FREQ: '{{.MIN_HET_FREQ | default "0.1"}}'
+      EXCLUDE: '{{.EXCLUDE | default "NA"}}'
+    requires:
+      vars:
+        - OUTDIR
+        - REF
+        - name: WRITE_FREQ
+          enum: [T, F]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: test "{{.SNPEFF}}" = "NA" || test -f "{{.SNPEFF}}"
+        msg: SnpEff result file {{.SNPEFF}} not found
+      - sh: test "{{.GFF}}" = "NA" || test -f "{{.GFF}}"
+        msg: Reference GFF annotation {{.GFF}} not found
+      - sh: '{{if or .VCFS .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide one or more gzipped .vcf.gz input paths via VCFS or after --
+    cmds:
+      - multivcfanalyzer {{.JVM_OPTS}} {{.FLAGS}} "{{.SNPEFF}}" "{{.REF}}" "{{.GFF}}" "{{.OUTDIR}}" "{{.WRITE_FREQ}}" "{{.MIN_QUAL}}" "{{.MIN_COV}}" "{{.MIN_HOM_FREQ}}" "{{.MIN_HET_FREQ}}" "{{.EXCLUDE}}"{{if .VCFS}} {{.VCFS}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

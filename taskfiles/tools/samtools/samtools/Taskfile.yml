@@ -1,0 +1,213 @@
+version: '3'
+
+tasks:
+  doctor: samtools --version
+
+  download:
+    desc: Download samtools/samtools release tar.bz2 archive for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.25"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "samtools-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/samtools/samtools/releases/download/{{.VERSION}}/samtools-{{.VERSION}}.tar.bz2
+
+  configure:
+    desc: Configure samtools in SOURCE for installation into PREFIX (optional WITH_HTSLIB and CURSES)
+    vars:
+      CURSES: '{{.CURSES | default "true"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: CURSES
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before configuring samtools
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tar.bz2 or run autoheader && autoconf -Wno-syntax)
+      - sh: '{{if and .WITH_HTSLIB (ne .WITH_HTSLIB "system")}}test -d "{{.WITH_HTSLIB}}"{{else}}true{{end}}'
+        msg: HTSlib directory {{.WITH_HTSLIB | default ""}} not found
+      - sh: '{{if .CC}}command -v "{{.CC}}"{{else}}command -v gcc || command -v clang{{end}}'
+        msg: C compiler not found
+    cmds:
+      - cd "{{.SOURCE}}" && {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}./configure --prefix="{{.PREFIX}}" {{if .WITH_HTSLIB}}--with-htslib="{{.WITH_HTSLIB}}" {{end}}{{if eq .CURSES "false"}}--without-curses {{end}}{{.CONFIGURE_FLAGS}}
+
+  compile:
+    desc: Compile configured samtools source tree in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile"
+        msg: Makefile not found in {{.SOURCE}}; run configure first
+    cmds:
+      - make -C "{{.SOURCE}}" {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{.MAKE_FLAGS}}
+
+  check:
+    desc: Run upstream samtools build test suite in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -x "{{.SOURCE}}/samtools"
+        msg: Compiled samtools binary not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" test {{.MAKE_FLAGS}}
+
+  install:prefix:
+    desc: Install compiled samtools from SOURCE into its configured PREFIX
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing samtools
+      - sh: command -v make
+        msg: make not found
+      - sh: test -x "{{.SOURCE}}/samtools"
+        msg: Compiled samtools binary not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" install {{.MAKE_FLAGS}}
+
+  install:build:
+    desc: Configure, compile, and install samtools from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - task: configure
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          CURSES: '{{.CURSES}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+          WITH_HTSLIB: '{{.WITH_HTSLIB}}'
+      - task: compile
+        vars:
+          JOBS: '{{.JOBS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: install:prefix
+        vars:
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install samtools via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} samtools
+
+  install:conda:
+    desc: Install Bioconda samtools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"samtools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify samtools prints a samtools and htslib version header
+    cmds:
+      - out=$(samtools --version) && case "$out" in samtools*"Using htslib"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run end-to-end faidx, view, quickcheck, sort, index, flagstat, stats, and depth smoke test
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run samtools version and functional SAM/BAM/FASTA smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  view:
+    desc: View, filter, slice, or convert SAM/BAM/CRAM INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    preconditions:
+      - sh: '{{if .REFERENCE}}test -f "{{.REFERENCE}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.REFERENCE | default ""}} not found
+    cmds:
+      - samtools view {{if .REFERENCE}}-T "{{.REFERENCE}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_FMT}}-O "{{.OUTPUT_FMT}}" {{end}}{{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}" {{if .REGIONS}}{{.REGIONS}}{{end}}
+
+  sort:
+    desc: Sort SAM/BAM/CRAM INPUT by coordinate (or read name via FLAGS=-n; defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - samtools sort {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .MEMORY}}-m "{{.MEMORY}}" {{end}}{{if .TMP_PREFIX}}-T "{{.TMP_PREFIX}}" {{end}}{{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  index:
+    desc: Build a BAI/CRAI (or CSI via FLAGS=-c) index for coordinate-sorted INPUT
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment file {{.INPUT}} not found
+    cmds:
+      - samtools index {{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}" {{if .OUTPUT}}"{{.OUTPUT}}"{{end}}
+
+  flagstat:
+    desc: Compute alignment flag summary statistics for INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - samtools flagstat {{if .OUTPUT_FMT}}-O "{{.OUTPUT_FMT}}" {{end}}{{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  stats:
+    desc: Compute comprehensive alignment statistics for INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    preconditions:
+      - sh: '{{if .FASTA}}test -f "{{.FASTA}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.FASTA | default ""}} not found
+    cmds:
+      - samtools stats {{if .FASTA}}-r "{{.FASTA}}" {{end}}{{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}" {{if .REGIONS}}{{.REGIONS}}{{end}}
+
+  faidx:
+    desc: Index reference FASTA (.fai) or extract REGIONS to stdout or OUTPUT
+    silent: true
+    requires:
+      vars: [FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+    cmds:
+      - samtools faidx {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.FASTA}}" {{if .REGIONS}}{{.REGIONS}}{{end}}
+
+  depth:
+    desc: Compute per-position read depth across one or more alignment INPUTS
+    silent: true
+    requires:
+      vars: [INPUTS]
+    preconditions:
+      - sh: '{{if .BED}}test -f "{{.BED}}"{{else}}true{{end}}'
+        msg: Regions BED file {{.BED | default ""}} not found
+    cmds:
+      - samtools depth {{if .BED}}-b "{{.BED}}" {{end}}{{if .REGION}}-r "{{.REGION}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{.INPUTS}}
+
+  quickcheck:
+    desc: Verify alignment INPUTS have valid headers and intact EOF blocks
+    requires:
+      vars: [INPUTS]
+    cmds:
+      - samtools quickcheck {{.FLAGS}} {{.INPUTS}}

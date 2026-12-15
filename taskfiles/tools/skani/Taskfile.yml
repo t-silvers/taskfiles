@@ -1,0 +1,186 @@
+version: '3'
+
+tasks:
+  doctor: skani --version
+
+  download:
+    desc: Download bluenote-1577/skani source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.4.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "skani-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bluenote-1577/skani/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  download:prebuilt:
+    desc: Download bluenote-1577/skani statically compiled x86-64 Linux executable for TAG (default latest) to OUTPUT
+    vars:
+      TAG: '{{.TAG | default "latest"}}'
+      OUTPUT: '{{.OUTPUT | default "skani"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bluenote-1577/skani/releases/download/{{.TAG}}/skani
+
+  install:prebuilt:
+    desc: Install downloaded x86-64 Linux skani executable SOURCE into new PREFIX
+    platforms: [linux/amd64]
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: skani
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Build and install release skani from extracted Rust SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain) not found
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v cc || command -v gcc || command -v clang
+        msg: C compiler (cc, gcc, or clang) not found
+      - sh: test -f "{{.SOURCE}}/Cargo.toml"
+        msg: skani Cargo.toml not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - cargo build --manifest-path "{{.SOURCE}}/Cargo.toml" --release {{.CARGO_FLAGS}}
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/target/release/skani" "{{.PREFIX}}/bin/skani"
+
+  install:cargo:
+    desc: Install skani from crates.io via cargo (optional PREFIX and VERSION)
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain) not found
+      - sh: '{{if .PREFIX}}test -z "${DESTDIR:-}"{{else}}true{{end}}'
+        msg: Unset DESTDIR before installing skani into {{.PREFIX | default ""}}
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install {{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} skani
+
+  install:conda:
+    desc: Install Bioconda skani into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::skani{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify skani --version reports a version string on PATH
+    cmds:
+      - out=$(skani --version) && case "$out" in "skani "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify skani --help lists sketch, dist, triangle, and search subcommands on PATH
+    cmds:
+      - out=$(skani --help) && case "$out" in *sketch*) ;; *) false ;; esac && case "$out" in *dist*) ;; *) false ;; esac && case "$out" in *triangle*) ;; *) false ;; esac && case "$out" in *search*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline synthetic genome dist, sketch, search, and triangle smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run skani version, help, and offline synthetic genome smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  sketch:
+    desc: Sketch genome FASTA files (INPUTS, LIST, or after --) into output database directory OUTPUT
+    vars:
+      PRESET: '{{.PRESET | default "default"}}'
+    requires:
+      vars:
+        - OUTPUT
+        - name: PRESET
+          enum: [default, fast, medium, slow]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if or .INPUTS .LIST .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set INPUTS, LIST, or pass genome FASTA paths after --
+      - sh: '{{if .LIST}}test -f "{{.LIST}}"{{else}}true{{end}}'
+        msg: Input list file {{.LIST | default ""}} not found
+    cmds:
+      - skani sketch -o "{{.OUTPUT}}" {{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if ne .PRESET "default"}}--{{.PRESET}} {{end}}{{if .C_FACTOR}}-c "{{.C_FACTOR}}" {{end}}{{if .MARKER_C}}-m "{{.MARKER_C}}" {{end}}{{if eq (.INDIVIDUAL | default "") "true"}}-i {{end}}{{if eq (.SEPARATE_SKETCHES | default "") "true"}}--separate-sketches {{end}}{{if .LIST}}-l "{{.LIST}}" {{end}}{{.FLAGS}} {{.INPUTS}} {{.CLI_ARGS}}
+
+  dist:
+    desc: Compute pairwise ANI and aligned fraction between query and reference genome(s) or sketches
+    silent: true
+    vars:
+      PRESET: '{{.PRESET | default "default"}}'
+    requires:
+      vars:
+        - name: PRESET
+          enum: [default, fast, medium, slow, small-genomes]
+    preconditions:
+      - sh: '{{if or .QUERY .QUERIES .QUERY_LIST .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set QUERY, QUERIES, QUERY_LIST, or pass genome paths after --
+      - sh: '{{if .QUERY}}test -e "{{.QUERY}}"{{else}}true{{end}}'
+        msg: Query path {{.QUERY | default ""}} not found
+      - sh: '{{if .REFERENCE}}test -e "{{.REFERENCE}}"{{else}}true{{end}}'
+        msg: Reference path {{.REFERENCE | default ""}} not found
+      - sh: '{{if .QUERY_LIST}}test -f "{{.QUERY_LIST}}"{{else}}true{{end}}'
+        msg: Query list file {{.QUERY_LIST | default ""}} not found
+      - sh: '{{if .REFERENCE_LIST}}test -f "{{.REFERENCE_LIST}}"{{else}}true{{end}}'
+        msg: Reference list file {{.REFERENCE_LIST | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - skani dist {{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if ne .PRESET "default"}}--{{.PRESET}} {{end}}{{if .C_FACTOR}}-c "{{.C_FACTOR}}" {{end}}{{if .MARKER_C}}-m "{{.MARKER_C}}" {{end}}{{if .SCREEN}}-s "{{.SCREEN}}" {{end}}{{if .MIN_AF}}--min-af "{{.MIN_AF}}" {{end}}{{if .BOTH_MIN_AF}}--both-min-af "{{.BOTH_MIN_AF}}" {{end}}{{if .TOP_N}}-n "{{.TOP_N}}" {{end}}{{if eq (.CONFIDENCE | default "") "true"}}--ci {{end}}{{if eq (.DETAILED | default "") "true"}}--detailed {{end}}{{if eq (.SHORT_HEADER | default "") "true"}}--short-header {{end}}{{if eq (.QI | default "") "true"}}--qi {{end}}{{if eq (.RI | default "") "true"}}--ri {{end}}{{if .QUERY}}-q "{{.QUERY}}" {{end}}{{if .QUERIES}}-q {{.QUERIES}} {{end}}{{if .QUERY_LIST}}--ql "{{.QUERY_LIST}}" {{end}}{{if .REFERENCE}}-r "{{.REFERENCE}}" {{end}}{{if .REFERENCES}}-r {{.REFERENCES}} {{end}}{{if .REFERENCE_LIST}}--rl "{{.REFERENCE_LIST}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  triangle:
+    desc: Compute all-to-all ANI/AF matrix or sparse edge list for genomes (INPUTS, LIST, or after --)
+    silent: true
+    vars:
+      PRESET: '{{.PRESET | default "default"}}'
+    requires:
+      vars:
+        - name: PRESET
+          enum: [default, fast, medium, slow, small-genomes]
+    preconditions:
+      - sh: '{{if or .INPUTS .LIST .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set INPUTS, LIST, or pass genome FASTA/sketch paths after --
+      - sh: '{{if .LIST}}test -f "{{.LIST}}"{{else}}true{{end}}'
+        msg: Input list file {{.LIST | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - skani triangle {{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if ne .PRESET "default"}}--{{.PRESET}} {{end}}{{if .C_FACTOR}}-c "{{.C_FACTOR}}" {{end}}{{if .MARKER_C}}-m "{{.MARKER_C}}" {{end}}{{if .SCREEN}}-s "{{.SCREEN}}" {{end}}{{if .MIN_AF}}--min-af "{{.MIN_AF}}" {{end}}{{if .BOTH_MIN_AF}}--both-min-af "{{.BOTH_MIN_AF}}" {{end}}{{if eq (.SPARSE | default "") "true"}}--sparse {{end}}{{if eq (.FULL_MATRIX | default "") "true"}}--full-matrix {{end}}{{if eq (.DIAGONAL | default "") "true"}}--diagonal {{end}}{{if eq (.DISTANCE | default "") "true"}}--distance {{end}}{{if eq (.CONFIDENCE | default "") "true"}}--ci {{end}}{{if eq (.DETAILED | default "") "true"}}--detailed {{end}}{{if eq (.SHORT_HEADER | default "") "true"}}--short-header {{end}}{{if eq (.INDIVIDUAL | default "") "true"}}-i {{end}}{{if .LIST}}-l "{{.LIST}}" {{end}}{{.FLAGS}} {{.INPUTS}} {{.CLI_ARGS}}
+
+  search:
+    desc: Search query genome(s) (QUERY, QUERIES, QUERY_LIST, or after --) against pre-sketched skani DATABASE
+    silent: true
+    requires:
+      vars: [DATABASE]
+    preconditions:
+      - sh: test -d "{{.DATABASE}}"
+        msg: Pre-sketched skani database directory {{.DATABASE}} not found
+      - sh: '{{if or .QUERY .QUERIES .QUERY_LIST .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set QUERY, QUERIES, QUERY_LIST, or pass query FASTA paths after --
+      - sh: '{{if .QUERY}}test -e "{{.QUERY}}"{{else}}true{{end}}'
+        msg: Query path {{.QUERY | default ""}} not found
+      - sh: '{{if .QUERY_LIST}}test -f "{{.QUERY_LIST}}"{{else}}true{{end}}'
+        msg: Query list file {{.QUERY_LIST | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - skani search -d "{{.DATABASE}}" {{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .SCREEN}}-s "{{.SCREEN}}" {{end}}{{if .MIN_AF}}--min-af "{{.MIN_AF}}" {{end}}{{if .BOTH_MIN_AF}}--both-min-af "{{.BOTH_MIN_AF}}" {{end}}{{if .TOP_N}}-n "{{.TOP_N}}" {{end}}{{if eq (.CONFIDENCE | default "") "true"}}--ci {{end}}{{if eq (.DETAILED | default "") "true"}}--detailed {{end}}{{if eq (.SHORT_HEADER | default "") "true"}}--short-header {{end}}{{if eq (.QI | default "") "true"}}--qi {{end}}{{if eq (.KEEP_REFS | default "") "true"}}--keep-refs {{end}}{{if .QUERY}}-q "{{.QUERY}}" {{end}}{{if .QUERIES}}-q {{.QUERIES}} {{end}}{{if .QUERY_LIST}}--ql "{{.QUERY_LIST}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}

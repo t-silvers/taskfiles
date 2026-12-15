@@ -1,0 +1,143 @@
+version: '3'
+
+tasks:
+  doctor: lz4 --version
+
+  download:
+    desc: Download lz4/lz4 source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.11.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "lz4-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lz4/lz4/releases/download/v{{.VERSION}}/lz4-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install lz4 CLI, libraries, headers, and man pages from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/programs/lz4cli.c"
+        msg: lz4 source (Makefile and programs/lz4cli.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - BUILD_STATIC="{{.BUILD_STATIC}}" {{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CPPFLAGS}}CPPFLAGS={{.CPPFLAGS | shellQuote}} {{end}}JOBS="{{.JOBS}}" {{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:homebrew:
+    desc: Install lz4 via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} lz4
+
+  install:conda:
+    desc: Install conda-forge lz4-c (CLI and C library) into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"lz4-c{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify lz4 --version prints an lz4 version banner on PATH
+    cmds:
+      - out=$(lz4 --version) && case "$out" in *[Ll][Zz]4*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify lz4 --help prints core compression and decompression options on PATH
+    cmds:
+      - out=$(lz4 --help) && case "$out" in *-d*-f*-k*--rm*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run compress, integrity test, and decompress roundtrip smoke test with lz4 on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run lz4 version, help, and roundtrip smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  compress:
+    desc: Compress INPUT into LZ4 frame OUTPUT (defaults to INPUT.lz4; preserves INPUT unless REMOVE=true)
+    vars:
+      FORCE: '{{.FORCE | default "false"}}'
+      REMOVE: '{{.REMOVE | default "false"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "%s.lz4" (.INPUT | default ""))}}'
+    requires:
+      vars:
+        - INPUT
+        - name: FORCE
+          enum: ['true', 'false']
+        - name: REMOVE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | default "" | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if eq .FORCE "true"}}true{{else}}test ! -e "{{.OUTPUT}}" && test ! -L "{{.OUTPUT}}"{{end}}'
+        msg: Output file {{.OUTPUT}} already exists (set FORCE=true to overwrite)
+      - sh: '{{if and .LEVEL .FAST}}false{{else}}true{{end}}'
+        msg: Set at most one of LEVEL or FAST
+      - sh: '{{if .LEVEL}}case "{{.LEVEL}}" in [1-9]|1[0-2]) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: LEVEL must be 1..12 (got {{.LEVEL | default ""}})
+    cmds:
+      - lz4 -z {{if eq .REMOVE "true"}}--rm{{else}}-k{{end}} {{if eq .FORCE "true"}}-f {{end}}{{if .LEVEL}}-"{{.LEVEL}}" {{end}}{{if .FAST}}--fast="{{.FAST}}" {{end}}{{if .THREADS}}-T"{{.THREADS}}" {{end}}{{.FLAGS}} -- "{{.INPUT}}" "{{.OUTPUT}}"
+
+  decompress:
+    desc: Decompress LZ4 INPUT into OUTPUT (or stdout via -dc when OUTPUT is omitted)
+    silent: true
+    vars:
+      FORCE: '{{.FORCE | default "false"}}'
+      REMOVE: '{{.REMOVE | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: FORCE
+          enum: ['true', 'false']
+        - name: REMOVE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input LZ4 file {{.INPUT}} not found
+      - sh: '{{if and (not .OUTPUT) (eq .REMOVE "true")}}false{{else}}true{{end}}'
+        msg: Set OUTPUT when REMOVE=true (refusing to remove INPUT on stdout decompression)
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if or (not .OUTPUT) (eq .FORCE "true")}}true{{else}}test ! -e "{{.OUTPUT}}" && test ! -L "{{.OUTPUT}}"{{end}}'
+        msg: Output file {{.OUTPUT | default ""}} already exists (set FORCE=true to overwrite)
+    cmds:
+      - '{{if .OUTPUT}}lz4 -d {{if eq .REMOVE "true"}}--rm{{else}}-k{{end}} {{if eq .FORCE "true"}}-f {{end}}{{.FLAGS}} -- "{{.INPUT}}" "{{.OUTPUT}}"{{else}}lz4 -dc {{.FLAGS}} -- "{{.INPUT}}"{{end}}'
+
+  verify:
+    desc: Test integrity of LZ4-compressed INPUT without writing output
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input LZ4 file {{.INPUT}} not found
+    cmds:
+      - lz4 -t {{.FLAGS}} -- "{{.INPUT}}"
+
+  list:
+    desc: Display frame metadata for LZ4-compressed INPUT
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input LZ4 file {{.INPUT}} not found
+    cmds:
+      - lz4 --list {{.FLAGS}} -- "{{.INPUT}}"

@@ -1,0 +1,104 @@
+version: '3'
+
+tasks:
+  doctor: bracken -v && bracken-build -v
+
+  download:
+    desc: Download jenniferlu717/Bracken release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bracken-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/jenniferlu717/Bracken/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build kmer2read_distr and install Bracken from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/bracken" && test -f "{{.SOURCE}}/bracken-build" && test -f "{{.SOURCE}}/src/Makefile"
+        msg: Bracken source (bracken, bracken-build, and src/Makefile) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}/src" {{if .CXX}}CXX="{{.CXX}}" {{end}}{{.MAKE_FLAGS}} all
+      - '"{{.TASKFILE_DIR}}/install-files.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda bracken into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bracken{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Bracken via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bracken
+
+  test:version:
+    desc: Verify bracken and bracken-build report version strings on PATH
+    cmds:
+      - out=$(bracken -v) && case "$out" in *Bracken*) ;; *) false ;; esac
+      - out=$(bracken-build -v) && case "$out" in *bracken-build*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional Bracken species abundance re-estimation smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Bracken verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  build:
+    desc: Build Bracken k-mer distribution files in Kraken DB for KMER_LEN and READ_LEN
+    vars:
+      KMER_LEN: '{{.KMER_LEN | default "35"}}'
+      READ_LEN: '{{.READ_LEN | default "100"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+      KRAKEN_TYPE: '{{.KRAKEN_TYPE | default "kraken2"}}'
+    requires:
+      vars:
+        - DB
+        - name: KRAKEN_TYPE
+          enum: [kraken2, kraken, krakenuniq]
+    preconditions:
+      - sh: test -d "{{.DB}}/library" && test -f "{{.DB}}/taxonomy/nodes.dmp"
+        msg: Kraken database {{.DB}} missing library/ or taxonomy/nodes.dmp
+      - sh: '{{if .KRAKEN_DIR}}test -d "{{.KRAKEN_DIR}}"{{else}}true{{end}}'
+        msg: Kraken installation directory {{.KRAKEN_DIR | default ""}} not found
+    cmds:
+      - bracken-build -d "{{.DB}}" -t "{{.THREADS}}" -k "{{.KMER_LEN}}" -l "{{.READ_LEN}}" -y "{{.KRAKEN_TYPE}}" {{if .KRAKEN_DIR}}-x "{{.KRAKEN_DIR}}" {{end}}{{.FLAGS}}
+
+  estimate:
+    desc: Estimate taxonomic abundances from Kraken report INPUT using DB into OUTPUT
+    vars:
+      READ_LEN: '{{.READ_LEN | default "100"}}'
+      LEVEL: '{{.LEVEL | default "S"}}'
+      THRESHOLD: '{{.THRESHOLD | default "10"}}'
+    requires:
+      vars: [DB, INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.DB}}/database{{.READ_LEN}}mers.kmer_distrib"
+        msg: Bracken k-mer distribution {{.DB}}/database{{.READ_LEN}}mers.kmer_distrib not found (run bracken-build first)
+      - sh: test -f "{{.INPUT}}"
+        msg: Kraken report file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .OUTREPORT}}test -d "{{.OUTREPORT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output report directory {{.OUTREPORT | default "" | clean | dir}} first
+    cmds:
+      - bracken -d "{{.DB}}" -i "{{.INPUT}}" -o "{{.OUTPUT}}" {{if .OUTREPORT}}-w "{{.OUTREPORT}}" {{end}}-r "{{.READ_LEN}}" -l "{{.LEVEL}}" -t "{{.THRESHOLD}}" {{.FLAGS}}

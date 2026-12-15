@@ -1,0 +1,105 @@
+version: '3'
+
+tasks:
+  doctor: aria2c --version
+
+  download:
+    desc: Download aria2/aria2 release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.37.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "aria2-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/aria2/aria2/releases/download/release-{{.VERSION}}/aria2-{{.VERSION}}.tar.gz
+
+  install:homebrew:
+    desc: Install aria2 via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} aria2
+
+  install:conda:
+    desc: Install aria2 from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"aria2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:prebuilt:
+    desc: Install prebuilt static aria2c binary (and optional man page) from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BIN: '{{.SOURCE}}/aria2c'
+          MAN1: '{{.SOURCE}}/man-aria2c'
+          NAME: aria2c
+          PREFIX: '{{.PREFIX}}'
+
+  install:build:
+    desc: Build and install aria2 from extracted SOURCE into new PREFIX via Autotools
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/configure" || test -f "{{.SOURCE}}/configure.ac"
+        msg: aria2 Autotools sources (configure or configure.ac) not found in {{.SOURCE}}
+      - sh: '{{if .CA_BUNDLE}}test -f "{{.CA_BUNDLE}}"{{else}}true{{end}}'
+        msg: CA bundle {{.CA_BUNDLE | default ""}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - CA_BUNDLE="{{.CA_BUNDLE}}" CHECK="{{.CHECK}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" MINIMAL="{{.MINIMAL}}" OPENSSL="{{.OPENSSL}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  test:version:
+    desc: Verify aria2c on PATH reports version
+    cmds:
+      - out=$(aria2c --version) && case "$out" in "aria2 version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify aria2c CLI help lists core options
+    cmds:
+      - out=$(aria2c --help) && case "$out" in *--dir*--out*) ;; *) false ;; esac
+
+  test:
+    desc: Run aria2c version and help smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  fetch:
+    desc: Download URL with multi-connection aria2c into optional DIR and OUTPUT
+    vars:
+      CONNECTIONS: '{{.CONNECTIONS | default "4"}}'
+      SPLIT: '{{.SPLIT | default "4"}}'
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create download directory {{.DIR | default ""}} first
+    cmds:
+      - aria2c -c -x "{{.CONNECTIONS}}" -s "{{.SPLIT}}" {{if .DIR}}-d "{{.DIR}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} -- "{{.URL}}"
+
+  fetch:list:
+    desc: Download URLs listed in FILE concurrently with aria2c into optional DIR
+    vars:
+      CONCURRENT: '{{.CONCURRENT | default "5"}}'
+      CONNECTIONS: '{{.CONNECTIONS | default "4"}}'
+      SPLIT: '{{.SPLIT | default "4"}}'
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input URL list {{.FILE}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create download directory {{.DIR | default ""}} first
+    cmds:
+      - aria2c -c -i "{{.FILE}}" -j "{{.CONCURRENT}}" -x "{{.CONNECTIONS}}" -s "{{.SPLIT}}" {{if .DIR}}-d "{{.DIR}}" {{end}}{{.FLAGS}}

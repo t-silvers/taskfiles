@@ -1,0 +1,286 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Report selected cache and log footprints without deleting anything
+    cmds:
+      - task: report
+
+  report:
+    desc: Report allocated sizes of selected cache and log paths via single-filesystem du without deleting anything
+    silent: true
+    cmds:
+      - '"{{.TASKFILE_DIR}}/report.sh" "{{OS}}"'
+
+  clean:
+    desc: Run disk cleanup sequence sequentially, prompting only for non-empty targets
+    summary: |
+      Reports footprints, prunes uv cache (if installed), purges pip cache (if installed),
+      runs prompted Homebrew cleanup (if installed on macOS), then runs each manual
+      app-cache task in order. Absent or empty targets are skipped by `status:` without
+      prompting. Close relevant applications first.
+    cmds:
+      - task: report
+      - task: uv-prune
+        if: command -v uv
+      - task: pip-purge
+        if: python -m pip --version
+      - task: brew-cleanup
+        if: command -v brew
+      - task: vscode-vsix
+      - task: vscode-cached-data
+      - task: marimo-log
+      - task: creativecloud-logs
+      - task: notion-cache
+      - task: notion-code-cache
+      - task: codex-updater
+      - task: selenium-cache
+      - task: mathlib-cache
+
+  uv-prune:
+    desc: Prune unused uv cache entries
+    preconditions:
+      - sh: command -v uv
+        msg: uv not found on PATH
+    cmds:
+      - task: :ref:uv:cache:prune
+
+  pip-purge:
+    desc: Purge the selected Python pip HTTP and wheel caches
+    prompt: Stop package operations first. Purge the Python pip HTTP and wheel caches?
+    preconditions:
+      - sh: python -m pip --version
+        msg: python with pip not found on PATH
+    cmds:
+      - python -m pip cache info
+      - python -m pip cache purge
+
+  brew-preview:
+    desc: Preview Homebrew cleanup without deleting anything
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew not found on PATH
+    cmds:
+      - task: :ref:brew:cleanup:dry-run
+
+  brew-cleanup:
+    desc: Preview and run prompted Homebrew cleanup
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew not found on PATH
+    cmds:
+      - task: :ref:brew:cleanup
+
+  pip-http-cache:
+    desc: Remove only ~/Library/Caches/pip/http and http-v2, retaining wheels and selfcheck
+    prompt: Stop package operations first. Delete only ~/Library/Caches/pip/http and http-v2, retaining wheels and selfcheck?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Caches/pip'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/http" && { test ! -e "{{.DIR}}/http" || { test -d "{{.DIR}}/http" && entries=$(ls -A -- "{{.DIR}}/http") && test -z "$entries"; }; }
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/http-v2" && { test ! -e "{{.DIR}}/http-v2" || { test -d "{{.DIR}}/http-v2" && entries=$(ls -A -- "{{.DIR}}/http-v2") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/http" && test ! -L "{{.DIR}}/http-v2" && { test ! -e "{{.DIR}}/http" || test -d "{{.DIR}}/http"; } && { test ! -e "{{.DIR}}/http-v2" || test -d "{{.DIR}}/http-v2"; }
+        msg: Refusing non-directory or symlink under {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/http" && test ! -L "{{.DIR}}/http-v2" && { test ! -e "{{.DIR}}/http" || test -d "{{.DIR}}/http"; } && { test ! -e "{{.DIR}}/http-v2" || test -d "{{.DIR}}/http-v2"; } && rm -rf -- "{{.DIR}}/http" "{{.DIR}}/http-v2"
+
+  brew-downloads:
+    desc: Remove only ~/Library/Caches/Homebrew/downloads, preserving installed packages
+    prompt: Stop Homebrew operations first. Delete only ~/Library/Caches/Homebrew/downloads, preserving installed packages?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Caches/Homebrew/downloads'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  npm-cache:
+    desc: Clear ~/.npm/_cacache (preserving _npx cache and logs)
+    platforms: [darwin, linux]
+    vars:
+      DIR: '{{env "HOME"}}/.npm'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/_cacache" && { test ! -e "{{.DIR}}/_cacache" || { test -d "{{.DIR}}/_cacache" && entries=$(ls -A -- "{{.DIR}}/_cacache") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: command -v npm
+        msg: npm not found on PATH
+      - sh: test ! -L "{{.DIR}}" && test ! -L "{{.DIR}}/_cacache"
+        msg: Refusing symlink under {{.DIR}}
+    cmds:
+      - task: :ref:npm:cache:clean
+        vars:
+          CACHE: '{{.DIR}}'
+
+  vscode-vsix:
+    desc: Remove only ~/Library/Application Support/Code/CachedExtensionVSIXs
+    prompt: Quit VS Code first; installed extensions and user history are preserved. Delete ~/Library/Application Support/Code/CachedExtensionVSIXs?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Application Support/Code/CachedExtensionVSIXs'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  vscode-cached-data:
+    desc: Remove only ~/Library/Application Support/Code/CachedData
+    prompt: Quit VS Code first; user settings, history, and backups are preserved. Delete ~/Library/Application Support/Code/CachedData?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Application Support/Code/CachedData'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  marimo-log:
+    desc: Remove only ~/.vscode/extensions/logs/marimo.log
+    prompt: Stop marimo and VS Code logging first; this removes diagnostic history. Delete ~/.vscode/extensions/logs/marimo.log?
+    vars:
+      FILE: '{{env "HOME"}}/.vscode/extensions/logs/marimo.log'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.FILE}}" && test ! -e "{{.FILE}}"
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.FILE}}" && { test ! -e "{{.FILE}}" || test -f "{{.FILE}}"; }
+        msg: Refusing non-file or symlink at {{.FILE}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.FILE}}" && { test ! -e "{{.FILE}}" || test -f "{{.FILE}}"; } && rm -f -- "{{.FILE}}"
+
+  creativecloud-logs:
+    desc: Remove only ~/Library/Logs/CreativeCloud
+    prompt: Quit Adobe/Creative Cloud first; this removes diagnostic history. Delete ~/Library/Logs/CreativeCloud?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Logs/CreativeCloud'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  notion-cache:
+    desc: Remove only ~/Library/Application Support/Notion/Partitions/notion/Cache
+    prompt: Confirm Notion is synced and quit it first; offline content may need downloading again. Delete ~/Library/Application Support/Notion/Partitions/notion/Cache?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Application Support/Notion/Partitions/notion/Cache'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  notion-code-cache:
+    desc: Remove only ~/Library/Application Support/Notion/Partitions/notion/Code Cache
+    prompt: Confirm Notion is synced and quit it first; code caches will rebuild. Delete ~/Library/Application Support/Notion/Partitions/notion/Code Cache?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Application Support/Notion/Partitions/notion/Code Cache'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  codex-updater:
+    desc: Remove only ~/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation
+    prompt: Quit Codex and confirm no update is pending or running before continuing. Delete ~/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation?
+    platforms: [darwin]
+    vars:
+      DIR: '{{env "HOME"}}/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && entries=$(ls -A -- "{{.DIR}}") && test -z "$entries"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; } && rm -rf -- "{{.DIR}}"
+
+  selenium-cache:
+    desc: Remove known Selenium browser/driver downloads under ~/.cache/selenium, preserving config
+    prompt: Stop Selenium sessions first. Delete chrome/chromedriver, firefox/geckodriver, and edge/msedgedriver downloads under ~/.cache/selenium, preserving config?
+    vars:
+      DIR: '{{env "HOME"}}/.cache/selenium'
+    status:
+      - |
+        test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' || exit 1
+        test ! -L "{{.DIR}}" || exit 1
+        for sub in chrome chromedriver firefox geckodriver edge msedgedriver; do
+          p="{{.DIR}}/$sub"
+          test ! -L "$p" || exit 1
+          test ! -e "$p" || { test -d "$p" && entries=$(ls -A -- "$p") && test -z "$entries"; } || exit 1
+        done
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: |
+          test ! -L "{{.DIR}}" || exit 1
+          for sub in chrome chromedriver firefox geckodriver edge msedgedriver; do
+            p="{{.DIR}}/$sub"
+            test ! -L "$p" && { test ! -e "$p" || test -d "$p"; } || exit 1
+          done
+        msg: Refusing non-directory or symlink under {{.DIR}}
+    cmds:
+      - |
+        test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' || exit 1
+        test ! -L "{{.DIR}}" || exit 1
+        for sub in chrome chromedriver firefox geckodriver edge msedgedriver; do
+          p="{{.DIR}}/$sub"
+          test ! -L "$p" && { test ! -e "$p" || test -d "$p"; } || exit 1
+        done
+        rm -rf -- "{{.DIR}}/chrome" "{{.DIR}}/chromedriver" "{{.DIR}}/firefox" "{{.DIR}}/geckodriver" "{{.DIR}}/edge" "{{.DIR}}/msedgedriver"
+
+  mathlib-cache:
+    desc: Remove only top-level *.ltar archives in ~/.cache/mathlib
+    prompt: Stop Lean builds/cache downloads first. Delete top-level *.ltar archives in ~/.cache/mathlib for ALL checkouts, preserving helper tools and project build outputs?
+    vars:
+      DIR: '{{env "HOME"}}/.cache/mathlib'
+    status:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && found=$(find "{{.DIR}}" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -name '*.ltar' -print) && test -z "$found"; }; }
+    preconditions:
+      - sh: test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}'
+        msg: HOME must be set to an existing directory
+      - sh: test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || test -d "{{.DIR}}"; }
+        msg: Refusing non-directory or symlink at {{.DIR}}
+    cmds:
+      - test -n '{{env "HOME"}}' && test -d '{{env "HOME"}}' && test ! -L "{{.DIR}}" && { test ! -e "{{.DIR}}" || { test -d "{{.DIR}}" && find "{{.DIR}}" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -name '*.ltar' -exec rm -f -- {} +; }; }

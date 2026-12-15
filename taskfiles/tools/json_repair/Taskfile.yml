@@ -1,0 +1,84 @@
+version: '3'
+
+tasks:
+  doctor: json_repair --help
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install json-repair from PyPI via uv (optional VERSION, EXTRAS=schema, PYTHON)
+    vars:
+      PACKAGE: json-repair{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating json_repair venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:conda:
+    desc: Install json-repair from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"json-repair{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify json_repair CLI help lists core options on PATH
+    cmds:
+      - out=$(json_repair --help) && case "$out" in *--inline*) ;; *) false ;; esac && case "$out" in *--output*) ;; *) false ;; esac && case "$out" in *--indent*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline stdin, output-file, and inline JSON repair smoke tests with json_repair on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all json_repair help and smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  repair:
+    desc: Repair malformed JSON from FILE or stdin via json_repair (optional OUTPUT, INDENT, SCHEMA, SCHEMA_MODEL, SCHEMA_REPAIR_MODE, STRICT=true)
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .SCHEMA}}test -f "{{.SCHEMA}}"{{else}}true{{end}}'
+        msg: Schema file {{.SCHEMA | default ""}} not found
+      - sh: '{{if and .SCHEMA .SCHEMA_MODEL}}false{{else}}true{{end}}'
+        msg: Set at most one of SCHEMA or SCHEMA_MODEL
+      - sh: '{{if and (eq (.STRICT | default "") "true") (or .SCHEMA .SCHEMA_MODEL)}}false{{else}}true{{end}}'
+        msg: STRICT cannot be combined with SCHEMA or SCHEMA_MODEL
+    cmds:
+      - json_repair {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .INDENT}}--indent "{{.INDENT}}" {{end}}{{if eq (.ENSURE_ASCII | default "") "true"}}--ensure_ascii {{end}}{{if eq (.SKIP_JSON_LOADS | default "") "true"}}--skip-json-loads {{end}}{{if .SCHEMA}}--schema "{{.SCHEMA}}" {{end}}{{if .SCHEMA_MODEL}}--schema-model "{{.SCHEMA_MODEL}}" {{end}}{{if .SCHEMA_REPAIR_MODE}}--schema-repair-mode "{{.SCHEMA_REPAIR_MODE}}" {{end}}{{if eq (.STRICT | default "") "true"}}--strict {{end}}{{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  repair:inline:
+    desc: Repair malformed JSON FILE in-place via json_repair --inline
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input file {{.FILE}} not found
+      - sh: '{{if .SCHEMA}}test -f "{{.SCHEMA}}"{{else}}true{{end}}'
+        msg: Schema file {{.SCHEMA | default ""}} not found
+      - sh: '{{if and .SCHEMA .SCHEMA_MODEL}}false{{else}}true{{end}}'
+        msg: Set at most one of SCHEMA or SCHEMA_MODEL
+      - sh: '{{if and (eq (.STRICT | default "") "true") (or .SCHEMA .SCHEMA_MODEL)}}false{{else}}true{{end}}'
+        msg: STRICT cannot be combined with SCHEMA or SCHEMA_MODEL
+    cmds:
+      - json_repair --inline {{if .INDENT}}--indent "{{.INDENT}}" {{end}}{{if eq (.ENSURE_ASCII | default "") "true"}}--ensure_ascii {{end}}{{if eq (.SKIP_JSON_LOADS | default "") "true"}}--skip-json-loads {{end}}{{if .SCHEMA}}--schema "{{.SCHEMA}}" {{end}}{{if .SCHEMA_MODEL}}--schema-model "{{.SCHEMA_MODEL}}" {{end}}{{if .SCHEMA_REPAIR_MODE}}--schema-repair-mode "{{.SCHEMA_REPAIR_MODE}}" {{end}}{{if eq (.STRICT | default "") "true"}}--strict {{end}}{{.FLAGS}} "{{.FILE}}"

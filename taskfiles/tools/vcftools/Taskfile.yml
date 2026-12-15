@@ -1,0 +1,186 @@
+version: '3'
+
+tasks:
+  doctor: vcftools --version
+
+  download:
+    desc: Download vcftools/vcftools release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.1.17"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "vcftools-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/vcftools/vcftools/releases/download/v{{.VERSION}}/vcftools-{{.VERSION}}.tar.gz
+
+  autogen:
+    desc: Generate autotools configure script via autogen.sh in a git checkout SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v autoreconf
+        msg: autoreconf not found (install autoconf/automake/pkg-config)
+      - sh: test -x "{{.SOURCE}}/autogen.sh"
+        msg: Executable autogen.sh not found in {{.SOURCE}}
+    cmds:
+      - cd "{{.SOURCE}}" && ./autogen.sh
+
+  configure:
+    desc: Configure vcftools in SOURCE for installation into PREFIX (optional PMDIR)
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before configuring vcftools
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tarball or run autogen first)
+      - sh: '{{if .CXX}}command -v "{{.CXX}}"{{else}}command -v g++ || command -v clang++{{end}}'
+        msg: C++ compiler not found
+    cmds:
+      - cd "{{.SOURCE}}" && {{if .CC}}CC="{{.CC}}" {{end}}{{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CXXFLAGS}}CXXFLAGS="{{.CXXFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}./configure --prefix="{{.PREFIX}}" {{if .PMDIR}}--with-pmdir="{{.PMDIR}}" {{end}}{{.CONFIGURE_FLAGS}}
+
+  compile:
+    desc: Compile configured vcftools source tree in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile"
+        msg: Makefile not found in {{.SOURCE}}; run configure first
+    cmds:
+      - make -C "{{.SOURCE}}" {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{.MAKE_FLAGS}}
+
+  install:prefix:
+    desc: Install compiled vcftools binaries, Perl modules, and man pages from SOURCE into configured PREFIX
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing vcftools
+      - sh: command -v make
+        msg: make not found
+      - sh: test -x "{{.SOURCE}}/src/cpp/vcftools"
+        msg: Compiled vcftools binary not found in {{.SOURCE}}/src/cpp; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" install {{.MAKE_FLAGS}}
+
+  install:build:
+    desc: Configure, compile, and install vcftools from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - task: configure
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CXX: '{{.CXX}}'
+          CXXFLAGS: '{{.CXXFLAGS}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          PMDIR: '{{.PMDIR}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: compile
+        vars:
+          JOBS: '{{.JOBS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: install:prefix
+        vars:
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:conda:
+    desc: Install Bioconda vcftools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"vcftools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install vcftools via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} vcftools
+
+  test:version:
+    desc: Verify vcftools --version prints a VCFtools version string on PATH
+    cmds:
+      - out=$(vcftools --version) && case "$out" in "VCFtools ("*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify vcftools --help prints usage banner on PATH
+    cmds:
+      - out=$(vcftools --help) && case "$out" in *"VCFtools ("*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline allele frequency and VCF recoding smoke test via PATH vcftools
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run vcftools version, help, and functional VCF smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  filter:
+    desc: Filter and recode VCF, GZVCF, or BCF input into OUT prefix with vcftools
+    requires:
+      vars: [OUT]
+    preconditions:
+      - sh: '{{if .VCF}}test -z "{{.GZVCF}}{{.BCF}}" && test -f "{{.VCF}}"{{else if .GZVCF}}test -z "{{.BCF}}" && test -f "{{.GZVCF}}"{{else if .BCF}}test -f "{{.BCF}}"{{else}}false{{end}}'
+        msg: Set exactly one existing input file via VCF, GZVCF, or BCF
+      - sh: '{{if eq .METRIC "window-pi"}}test -n "{{.WINDOW_PI_SIZE}}"{{else}}true{{end}}'
+        msg: WINDOW_PI_SIZE is required when METRIC=window-pi
+      - sh: test -d "{{.OUT | clean | dir}}"
+        msg: Create OUT parent directory {{.OUT | clean | dir}} first
+    cmds:
+      - vcftools {{if .VCF}}--vcf "{{.VCF}}" {{end}}{{if .GZVCF}}--gzvcf "{{.GZVCF}}" {{end}}{{if .BCF}}--bcf "{{.BCF}}" {{end}}{{if .MIN_Q}}--minQ "{{.MIN_Q}}" {{end}}{{if .MIN_DP}}--minDP "{{.MIN_DP}}" {{end}}{{if .MAX_MISSING}}--max-missing "{{.MAX_MISSING}}" {{end}}{{if .MAF}}--maf "{{.MAF}}" {{end}}{{if eq (.REMOVE_INDELS | default "") "true"}}--remove-indels {{end}}{{if eq (.KEEP_ONLY_INDELS | default "") "true"}}--keep-only-indels {{end}}--recode {{if eq (.RECODE_INFO_ALL | default "") "true"}}--recode-INFO-all {{end}}--out "{{.OUT}}" {{.FLAGS}}
+
+  stats:
+    desc: Compute summary statistics METRIC on VCF, GZVCF, or BCF input into OUT prefix
+    vars:
+      METRIC: '{{.METRIC | default "freq"}}'
+    requires:
+      vars:
+        - OUT
+        - name: METRIC
+          enum:
+            [
+              freq,
+              freq2,
+              counts,
+              depth,
+              site-depth,
+              site-mean-depth,
+              site-pi,
+              window-pi,
+              hardy,
+              het,
+              missing-indv,
+              missing-site,
+              singletons,
+              TsTv-summary,
+            ]
+    preconditions:
+      - sh: '{{if .VCF}}test -z "{{.GZVCF}}{{.BCF}}" && test -f "{{.VCF}}"{{else if .GZVCF}}test -z "{{.BCF}}" && test -f "{{.GZVCF}}"{{else if .BCF}}test -f "{{.BCF}}"{{else}}false{{end}}'
+        msg: Set exactly one existing input file via VCF, GZVCF, or BCF
+      - sh: '{{if eq .METRIC "window-pi"}}test -n "{{.WINDOW_PI_SIZE}}"{{else}}true{{end}}'
+        msg: WINDOW_PI_SIZE is required when METRIC=window-pi
+      - sh: test -d "{{.OUT | clean | dir}}"
+        msg: Create OUT parent directory {{.OUT | clean | dir}} first
+    cmds:
+      - vcftools {{if .VCF}}--vcf "{{.VCF}}" {{end}}{{if .GZVCF}}--gzvcf "{{.GZVCF}}" {{end}}{{if .BCF}}--bcf "{{.BCF}}" {{end}}--{{.METRIC}} {{if and (eq .METRIC "window-pi") .WINDOW_PI_SIZE}}"{{.WINDOW_PI_SIZE}}" {{end}}--out "{{.OUT}}" {{.FLAGS}}

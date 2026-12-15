@@ -1,0 +1,101 @@
+version: '3'
+
+tasks:
+  doctor: nsc version
+
+  download:installer:
+    desc: Download Namespace Cloud standalone install.sh script to OUTPUT for review before running
+    vars:
+      OUTPUT: '{{.OUTPUT | default "namespace-install.sh"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://get.namespace.so/cloud/install.sh
+
+  install:homebrew:
+    desc: Install Namespace CLI (nsc) via Homebrew (namespacelabs/namespace tap)
+    cmds:
+      - brew install {{.FLAGS}} namespacelabs/namespace/nsc
+
+  update:
+    desc: Self-update the installed nsc binary to the latest Namespace release
+    cmds:
+      - nsc version update {{.FLAGS}}
+
+  test:version:
+    desc: Verify nsc version reports a compiled Namespace CLI version on PATH
+    cmds:
+      - out=$(nsc version) && case "$out" in version*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify nsc --help lists core Namespace Cloud commands on PATH
+    cmds:
+      - out=$(nsc --help) && case "$out" in *artifact*auth*login*version*) ;; *) false ;; esac
+
+  test:
+    desc: Run nsc version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  login:
+    desc: Authenticate local nsc CLI interactively with Namespace Cloud
+    interactive: true
+    cmds:
+      - nsc login {{.FLAGS}}
+
+  logout:
+    desc: Clear cached Namespace Cloud authentication credentials
+    cmds:
+      - nsc logout {{.FLAGS}}
+
+  auth:check:
+    desc: Check whether the local nsc CLI session is currently authenticated
+    cmds:
+      - nsc auth check-login {{.FLAGS}}
+
+  list:
+    desc: List Namespace Cloud instances (optional ALL=true and FORMAT plain or json)
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+      FORMAT: '{{.FORMAT | default "plain"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: FORMAT
+          enum: [plain, json]
+    cmds:
+      - nsc list {{if eq .ALL "true"}}--all {{end}}--output "{{.FORMAT}}" {{.FLAGS}}
+
+  artifact:cache-url:
+    desc: Download URL to OUTPUT through Namespace pull-through artifact cache (optional MAX_AGE)
+    requires:
+      vars: [OUTPUT, URL]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - nsc artifact cache-url --out "{{.OUTPUT}}" {{if .MAX_AGE}}--max_age "{{.MAX_AGE}}" {{end}}{{.FLAGS}} -- "{{.URL}}"
+
+  artifact:upload:
+    desc: Upload local file SRC to Namespace artifact path DEST (optional NAMESPACE and EXPIRES_IN)
+    requires:
+      vars: [DEST, SRC]
+    preconditions:
+      - sh: test -f "{{.SRC}}"
+        msg: Source file {{.SRC}} not found
+    cmds:
+      - nsc artifact upload {{if .NAMESPACE}}--namespace "{{.NAMESPACE}}" {{end}}{{if .EXPIRES_IN}}--expires_in "{{.EXPIRES_IN}}" {{end}}{{.FLAGS}} -- "{{.SRC}}" "{{.DEST}}"
+
+  artifact:download:
+    desc: Download Namespace artifact SRC to local file DEST (optional NAMESPACE)
+    requires:
+      vars: [DEST, SRC]
+    preconditions:
+      - sh: test -d "{{.DEST | clean | dir}}"
+        msg: Create destination directory {{.DEST | clean | dir}} first
+    cmds:
+      - nsc artifact download {{if .NAMESPACE}}--namespace "{{.NAMESPACE}}" {{end}}{{.FLAGS}} -- "{{.SRC}}" "{{.DEST}}"

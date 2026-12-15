@@ -1,0 +1,111 @@
+version: '3'
+
+tasks:
+  doctor: rc=0; out=$(bwa 2>&1) || rc=$?; test "$rc" -eq 1 && case "$out" in *bwa*Version:*) ;; *) false ;; esac
+
+  download:
+    desc: Download lh3/bwa release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.7.19"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bwa-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lh3/bwa/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install BWA from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/main.c"
+        msg: BWA source (Makefile and main.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{if .LIBS}}LIBS="{{.LIBS}}" {{end}}{{.MAKE_FLAGS}} all
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/bwa" "{{.PREFIX}}/bin/bwa"
+      - if [ -f "{{.SOURCE}}/bwa.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/bwa.1" "{{.PREFIX}}/share/man/man1/bwa.1"; fi
+
+  install:conda:
+    desc: Install Bioconda bwa into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bwa{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install BWA via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bwa
+
+  test:version:
+    desc: Verify bwa prints its usage and version banner on stderr (exits 1 without subcommand)
+    cmds:
+      - rc=0; out=$(bwa 2>&1) || rc=$?; test "$rc" -eq 1 && case "$out" in *bwa*Version:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional bwa index and bwa mem alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all BWA verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  index:
+    desc: Build a BWA FM-index for reference FASTA (optional PREFIX and ALGO)
+    requires:
+      vars: [FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create index parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - bwa index {{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{if .ALGO}}-a "{{.ALGO}}" {{end}}{{.FLAGS}} "{{.FASTA}}"
+
+  mem:
+    desc: Align single-end or paired-end reads (R1, optional R2) against BWA INDEX with BWA-MEM
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INDEX, R1]
+    preconditions:
+      - sh: test -f "{{.INDEX}}.bwt"
+        msg: BWA index {{.INDEX}}.bwt not found (run bwa index first)
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - bwa mem -t "{{.THREADS}}" {{if .READ_GROUP}}-R "{{.READ_GROUP}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.INDEX}}" "{{.R1}}" {{if .R2}}"{{.R2}}"{{end}}
+
+  fastmap:
+    desc: Identify super-maximal exact matches (SMEMs) in READS against BWA INDEX
+    silent: true
+    requires:
+      vars: [INDEX, READS]
+    preconditions:
+      - sh: test -f "{{.INDEX}}.bwt"
+        msg: BWA index {{.INDEX}}.bwt not found (run bwa index first)
+      - sh: test -f "{{.READS}}"
+        msg: Input reads file {{.READS}} not found
+    cmds:
+      - bwa fastmap {{.FLAGS}} "{{.INDEX}}" "{{.READS}}"

@@ -1,0 +1,171 @@
+version: '3'
+
+tasks:
+  doctor: d4tools --version
+
+  download:
+    desc: Download 38/d4-format source tarball for VERSION (or explicit TAG) to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.3.11"}}'
+      TAG: '{{.TAG | default (printf "v%s" .VERSION)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "d4-format-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/38/d4-format/archive/refs/tags/{{.TAG}}.tar.gz
+
+  install:build:
+    desc: Build release d4tools (and optional d4binding C library when WITH_CBIND=1) from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain) not found
+      - sh: command -v make
+        msg: make not found (required for embedded htslib)
+      - sh: command -v cc || command -v gcc || command -v clang
+        msg: C compiler (cc, gcc, or clang) not found (required for embedded htslib)
+      - sh: test -f "{{.SOURCE}}/Cargo.toml" && test -d "{{.SOURCE}}/d4tools"
+        msg: 38/d4-format Rust workspace (Cargo.toml and d4tools/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CARGO_FLAGS}}CARGO_FLAGS={{.CARGO_FLAGS | shellQuote}} {{end}}STATIC_RELOC="{{.STATIC_RELOC}}" WITH_CBIND="{{.WITH_CBIND}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:cargo:
+    desc: Install d4tools from crates.io via cargo (optional PREFIX and VERSION)
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain) not found
+      - sh: '{{if .PREFIX}}test -z "${DESTDIR:-}"{{else}}true{{end}}'
+        msg: Unset DESTDIR before installing d4tools into {{.PREFIX | default ""}}
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install {{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} d4tools
+
+  install:conda:
+    desc: Install d4tools (and optional d4binding when WITH_CBIND=1) from Bioconda into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"d4tools{{if .VERSION}}={{.VERSION}}{{end}}"{{if or (eq .WITH_CBIND "1") (eq .WITH_CBIND "true")}} d4binding{{end}}'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify d4tools on PATH reports version banner
+    cmds:
+      - out=$(d4tools --version 2>&1) && case "$out" in *"D4 Utilities Program"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify d4tools CLI lists core subcommands
+    cmds:
+      - out=$(d4tools --help 2>&1) && case "$out" in *create*index*ls-track*merge*show*stat*view*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline bedGraph-to-D4 create, view, stat, and index smoke tests
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run d4tools version, help, and offline round-trip smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  create:
+    desc: Convert BAM, CRAM, BigWig, or .bedgraph INPUT into a D4 file (optional OUTPUT, GENOME, REF, THREADS, DEFLATE=true, DICT_AUTO=true, SPARSE=true, MAPPING_QUAL)
+    vars:
+      DEFLATE: '{{.DEFLATE | default "false"}}'
+      DICT_AUTO: '{{.DICT_AUTO | default "false"}}'
+      SPARSE: '{{.SPARSE | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: DEFLATE
+          enum: ['true', 'false']
+        - name: DICT_AUTO
+          enum: ['true', 'false']
+        - name: SPARSE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .GENOME}}test -f "{{.GENOME}}"{{else}}true{{end}}'
+        msg: Genome sizes file {{.GENOME | default ""}} not found
+      - sh: '{{if .REF}}test -f "{{.REF}}"{{else}}true{{end}}'
+        msg: Reference FASTA/FAI file {{.REF | default ""}} not found
+    cmds:
+      - d4tools create {{if eq .DEFLATE "true"}}-z {{end}}{{if eq .DICT_AUTO "true"}}-A {{end}}{{if eq .SPARSE "true"}}-S {{end}}{{if .GENOME}}-g "{{.GENOME}}" {{end}}{{if .REF}}-r "{{.REF}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .MAPPING_QUAL}}-q "{{.MAPPING_QUAL}}" {{end}}{{.FLAGS}} "{{.INPUT}}"{{if .OUTPUT}} "{{.OUTPUT}}"{{end}}
+
+  view:
+    desc: Print depth profile (or genome layout with SHOW_GENOME=1) from local or HTTP D4 INPUT (optional chr:start-end regions after --)
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: case "{{.INPUT}}" in http://* | https://*) true ;; *) test -f "{{.INPUT}}" ;; esac
+        msg: Input D4 file {{.INPUT}} not found
+      - sh: '{{if .REGION_FILE}}test -f "{{.REGION_FILE}}"{{else}}true{{end}}'
+        msg: Region BED file {{.REGION_FILE | default ""}} not found
+    cmds:
+      - d4tools view {{if or (eq .SHOW_GENOME "1") (eq .SHOW_GENOME "true")}}-g {{end}}{{if or (eq .HEADER "1") (eq .HEADER "true")}}-H {{end}}{{if .REGION_FILE}}-R "{{.REGION_FILE}}" {{end}}{{.FLAGS}} "{{.INPUT}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  stat:
+    desc: Compute coverage statistics (optional STAT, REGION_FILE, THREADS, HEADER) on local or HTTP D4 INPUT
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: case "{{.INPUT}}" in http://* | https://*) true ;; *) test -f "{{.INPUT}}" ;; esac
+        msg: Input D4 file {{.INPUT}} not found
+      - sh: '{{if .REGION_FILE}}test -f "{{.REGION_FILE}}"{{else}}true{{end}}'
+        msg: Region BED file {{.REGION_FILE | default ""}} not found
+    cmds:
+      - d4tools stat {{if .STAT}}-s "{{.STAT}}" {{end}}{{if .REGION_FILE}}-r "{{.REGION_FILE}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if or (eq .HEADER "1") (eq .HEADER "true")}}-H {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  merge:
+    desc: Merge multiple D4 files (pass path[:label] inputs after --) into multi-track OUTPUT
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass two or more D4 input paths (path[:label]) after --
+    cmds:
+      - d4tools merge {{.FLAGS}} {{.CLI_ARGS}} "{{.OUTPUT}}"
+
+  index:build:
+    desc: Build embedded sum (default) or secondary-frame (INDEX=sfi) index inside D4 FILE for random/HTTP access
+    vars:
+      INDEX: '{{.INDEX | default "sum"}}'
+    requires:
+      vars:
+        - FILE
+        - name: INDEX
+          enum: [sum, sfi]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: D4 file {{.FILE}} not found
+    cmds:
+      - d4tools index build {{if eq .INDEX "sfi"}}--secondary-frame{{else}}--sum{{end}} {{.FLAGS}} "{{.FILE}}"
+
+  ls-track:
+    desc: List tracks contained in local or HTTP D4 INPUT
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: case "{{.INPUT}}" in http://* | https://*) true ;; *) test -f "{{.INPUT}}" ;; esac
+        msg: Input D4 file {{.INPUT}} not found
+    cmds:
+      - d4tools ls-track {{.FLAGS}} "{{.INPUT}}"

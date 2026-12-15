@@ -1,0 +1,210 @@
+version: '3'
+
+tasks:
+  doctor: bgzip --version && tabix --version && htsfile --version
+
+  download:
+    desc: Download samtools/htslib release tar.bz2 archive for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.25"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "htslib-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/samtools/htslib/releases/download/{{.VERSION}}/htslib-{{.VERSION}}.tar.bz2
+
+  configure:
+    desc: Configure htslib in SOURCE for installation into PREFIX (optional PLUGINS)
+    vars:
+      PLUGINS: '{{.PLUGINS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: PLUGINS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before configuring htslib
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tar.bz2 or run autoreconf -i)
+      - sh: '{{if .CC}}command -v "{{.CC}}"{{else}}command -v gcc || command -v clang{{end}}'
+        msg: C compiler not found
+    cmds:
+      - cd "{{.SOURCE}}" && {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}./configure --prefix="{{.PREFIX}}" {{if eq .PLUGINS "true"}}--enable-plugins {{end}}{{.CONFIGURE_FLAGS}}
+
+  compile:
+    desc: Compile configured htslib source tree in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile"
+        msg: Makefile not found in {{.SOURCE}}; run configure first
+    cmds:
+      - make -C "{{.SOURCE}}" {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{.MAKE_FLAGS}}
+
+  check:
+    desc: Run upstream htslib build test suite in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/libhts.a" && test -x "{{.SOURCE}}/bgzip" && test -x "{{.SOURCE}}/tabix" && test -x "{{.SOURCE}}/htsfile"
+        msg: Compiled htslib artifacts not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" test {{.MAKE_FLAGS}}
+
+  install:prefix:
+    desc: Install compiled htslib libraries, headers, and utilities from SOURCE into its configured PREFIX
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing htslib
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/libhts.a" && test -x "{{.SOURCE}}/bgzip" && test -x "{{.SOURCE}}/tabix" && test -x "{{.SOURCE}}/htsfile"
+        msg: Compiled htslib artifacts not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" install {{.MAKE_FLAGS}}
+
+  install:build:
+    desc: Configure, compile, and install htslib from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - task: configure
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          PLUGINS: '{{.PLUGINS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: compile
+        vars:
+          JOBS: '{{.JOBS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: install:prefix
+        vars:
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install htslib via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} htslib
+
+  install:conda:
+    desc: Install Bioconda htslib into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"htslib{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify bgzip, tabix, and htsfile print htslib version headers
+    cmds:
+      - out=$(bgzip --version) && case "$out" in "bgzip (htslib)"*) ;; *) false ;; esac
+      - out=$(tabix --version) && case "$out" in "tabix (htslib)"*) ;; *) false ;; esac
+      - out=$(htsfile --version) && case "$out" in "htsfile (htslib)"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run end-to-end bgzip, htsfile, and tabix indexing and query smoke test
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run htslib version and end-to-end bgzip, htsfile, and tabix smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  bgzip:compress:
+    desc: Compress INPUT into BGZF format (creates INPUT.gz; keeps INPUT by default)
+    vars:
+      INDEX: '{{.INDEX | default "false"}}'
+      KEEP: '{{.KEEP | default "true"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: INDEX
+          enum: ['true', 'false']
+        - name: KEEP
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+    cmds:
+      - bgzip {{if eq .KEEP "true"}}-k {{end}}{{if eq .INDEX "true"}}-i {{end}}{{if .LEVEL}}-l "{{.LEVEL}}" {{end}}{{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  bgzip:decompress:
+    desc: Decompress BGZF-compressed INPUT to stdout (reads stdin when INPUT is omitted)
+    silent: true
+    cmds:
+      - bgzip -dc {{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{end}}
+
+  bgzip:reindex:
+    desc: Build or rebuild a .gzi BGZF index for compressed INPUT
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Compressed input file {{.INPUT}} not found
+    cmds:
+      - bgzip -r {{if .THREADS}}-@ "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  tabix:index:
+    desc: Build a Tabix (.tbi) or CSI (.csi via CSI=true) index for BGZF-compressed INPUT
+    vars:
+      CSI: '{{.CSI | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: CSI
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Compressed input file {{.INPUT}} not found
+    cmds:
+      - tabix {{if .PRESET}}-p "{{.PRESET}}" {{end}}{{if eq .CSI "true"}}-C {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  tabix:query:
+    desc: Query REGIONS or REGIONS_FILE from a tabix-indexed INPUT file or URL
+    silent: true
+    vars:
+      HEADER: '{{.HEADER | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: HEADER
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if or .REGIONS .REGIONS_FILE}}true{{else}}false{{end}}'
+        msg: Set REGIONS or REGIONS_FILE
+      - sh: '{{if .REGIONS_FILE}}test -f "{{.REGIONS_FILE}}"{{else}}true{{end}}'
+        msg: Regions file {{.REGIONS_FILE | default ""}} not found
+    cmds:
+      - tabix {{if eq .HEADER "true"}}-h {{end}}{{if .REGIONS_FILE}}-R "{{.REGIONS_FILE}}" {{end}}{{.FLAGS}} "{{.INPUT}}" {{if .REGIONS}}{{.REGIONS}}{{end}}
+
+  htsfile:
+    desc: Identify the file format and compression of INPUT (or inspect headers/records via FLAGS)
+    silent: true
+    requires:
+      vars: [INPUT]
+    cmds:
+      - htsfile {{.FLAGS}} "{{.INPUT}}"

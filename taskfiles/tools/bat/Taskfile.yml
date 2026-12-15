@@ -1,0 +1,107 @@
+version: '3'
+
+tasks:
+  doctor: bat --version
+
+  download:
+    desc: Download sharkdp/bat prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.27.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" (eq ARCH "arm64" | ternary "aarch64" "x86_64") (eq OS "darwin" | ternary "apple-darwin" "unknown-linux-gnu"))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bat-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/sharkdp/bat/releases/download/v{{.VERSION}}/bat-v{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install bat binary, man page, and shell completions from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BASH_COMP: '{{.SOURCE}}/autocomplete/bat.bash'
+          BIN: '{{.SOURCE}}/bat'
+          FISH_COMP: '{{.SOURCE}}/autocomplete/bat.fish'
+          MAN1: '{{.SOURCE}}/bat.1'
+          NAME: bat
+          PREFIX: '{{.PREFIX}}'
+          ZSH_COMP: '{{.SOURCE}}/autocomplete/bat.zsh'
+
+  install:homebrew:
+    desc: Install bat via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bat
+
+  install:macports:
+    desc: Install bat via MacPorts
+    cmds:
+      - port install {{.FLAGS}} bat
+
+  install:cargo:
+    desc: Install bat from crates.io via cargo (optional VERSION)
+    cmds:
+      - cargo install --locked {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} bat
+
+  test:version:
+    desc: Verify bat prints a bat version header
+    cmds:
+      - out=$(bat --version) && case "$out" in bat*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run plain-mode stdin smoke test with bat
+    cmds:
+      - out=$(printf 'hello\n' | bat --paging=never --style=plain --color=never -) && test "$out" = hello
+
+  test:
+    desc: Run bat version and plain-mode smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  view:
+    desc: View files or stdin with syntax highlighting via bat (optional SYNTAX, THEME)
+    cmds:
+      - bat {{if .SYNTAX}}-l "{{.SYNTAX}}" {{end}}{{if .THEME}}--theme "{{.THEME}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  plain:
+    desc: Print files or stdin without decorations or paging via bat (optional SYNTAX)
+    silent: true
+    cmds:
+      - bat -pp {{if .SYNTAX}}-l "{{.SYNTAX}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  themes:
+    desc: List available bat syntax-highlighting themes
+    silent: true
+    cmds:
+      - bat --list-themes {{.FLAGS}}
+
+  languages:
+    desc: List languages and file extensions supported by bat
+    silent: true
+    cmds:
+      - bat --list-languages {{.FLAGS}}
+
+  cache:build:
+    desc: Build bat custom syntax and theme binary cache
+    cmds:
+      - bat cache --build {{.FLAGS}}
+
+  cache:clear:
+    desc: Clear bat custom syntax and theme binary cache
+    cmds:
+      - bat cache --clear {{.FLAGS}}
+
+  config:dir:
+    desc: Print bat configuration directory path
+    silent: true
+    cmds:
+      - bat --config-dir
+
+  config:file:
+    desc: Print bat configuration file path
+    silent: true
+    cmds:
+      - bat --config-file

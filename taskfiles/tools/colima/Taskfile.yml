@@ -1,0 +1,95 @@
+version: '3'
+
+tasks:
+  doctor: colima version
+
+  download:
+    desc: Download abiosoft/colima prebuilt release binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.10.3"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else}}{{if eq OS "darwin"}}Darwin{{else}}Linux{{end}}-{{if eq ARCH "amd64"}}x86_64{{else if and (eq OS "linux") (eq ARCH "arm64")}}aarch64{{else}}{{ARCH}}{{end}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "colima-%s" .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - Darwin-arm64
+            - Darwin-x86_64
+            - Linux-x86_64
+            - Linux-aarch64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/abiosoft/colima/releases/download/v{{.VERSION}}/colima-{{.PLATFORM}}
+
+  install:prebuilt:
+    desc: Install downloaded Colima binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: colima
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install Colima via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} colima
+
+  test:version:
+    desc: Verify colima on PATH reports version
+    cmds:
+      - out=$(colima version) && case "$out" in *"colima version"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify colima CLI help lists core lifecycle subcommands
+    cmds:
+      - out=$(colima --help) && case "$out" in *start*status*stop*) ;; *) false ;; esac
+
+  test:
+    desc: Run Colima version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  start:
+    desc: Start or create a Colima VM instance (optional PROFILE, CPUS, MEMORY, DISK, ARCH, VM_TYPE, MOUNT_TYPE, RUNTIME)
+    cmds:
+      - colima start {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .CPUS}}--cpus "{{.CPUS}}" {{end}}{{if .MEMORY}}--memory "{{.MEMORY}}" {{end}}{{if .DISK}}--disk "{{.DISK}}" {{end}}{{if .ARCH}}--arch "{{.ARCH}}" {{end}}{{if .VM_TYPE}}--vm-type "{{.VM_TYPE}}" {{end}}{{if .MOUNT_TYPE}}--mount-type "{{.MOUNT_TYPE}}" {{end}}{{if .RUNTIME}}--runtime "{{.RUNTIME}}" {{end}}{{.FLAGS}}
+
+  stop:
+    desc: Stop a running Colima VM instance (optional PROFILE)
+    cmds:
+      - colima stop {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{.FLAGS}}
+
+  restart:
+    desc: Restart a Colima VM instance (optional PROFILE)
+    cmds:
+      - colima restart {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{.FLAGS}}
+
+  status:
+    desc: Show runtime status of a Colima VM instance (optional PROFILE)
+    silent: true
+    cmds:
+      - colima status {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{.FLAGS}}
+
+  list:
+    desc: List Colima VM profiles and runtime status
+    silent: true
+    cmds:
+      - colima list {{.FLAGS}}
+
+  ssh:
+    desc: Open an interactive SSH shell in a Colima VM or run a command after -- (optional PROFILE)
+    interactive: true
+    cmds:
+      - colima ssh {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{.FLAGS}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  delete:
+    desc: Delete a Colima VM instance (optional PROFILE; pass FLAGS="--force --data" to wipe data non-interactively)
+    prompt: Delete Colima VM{{if .PROFILE}} {{.PROFILE}}{{end}}?
+    cmds:
+      - colima delete {{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{.FLAGS}}

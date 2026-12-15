@@ -1,0 +1,79 @@
+version: '3'
+
+tasks:
+  doctor: yamllint --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install yamllint via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}yamllint{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating yamllint venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: yamllint pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install yamllint via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} yamllint
+
+  install:conda:
+    desc: Install conda-forge yamllint into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"yamllint{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify yamllint --version reports a version string on PATH
+    cmds:
+      - out=$(yamllint --version) && case "$out" in *yamllint*[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify yamllint --help prints core linting flags on PATH
+    cmds:
+      - out=$(yamllint --help) && case "$out" in *--config-file*) ;; *) false ;; esac && case "$out" in *--strict*) ;; *) false ;; esac && case "$out" in *--list-files*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline yamllint pass, file-discovery, and lint-error smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all yamllint version, help, and linting smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  lint:
+    aliases: [default]
+    desc: Lint YAML files with yamllint
+    cmds:
+      - yamllint -s {{if .CONFIG}}-c {{.CONFIG | default "" | shellQuote}} {{end}}{{if .CONFIG_DATA}}-d {{.CONFIG_DATA | default "" | shellQuote}} {{end}}{{if .FORMAT}}-f "{{.FORMAT}}" {{end}}{{if eq (.NO_WARNINGS | default "") "true"}}--no-warnings {{end}}{{.FLAGS}} {{.PATHS | default "."}}
+
+  list-files:
+    desc: List YAML files that yamllint would check under PATHS
+    silent: true
+    cmds:
+      - yamllint --list-files {{if .CONFIG}}-c {{.CONFIG | default "" | shellQuote}} {{end}}{{if .CONFIG_DATA}}-d {{.CONFIG_DATA | default "" | shellQuote}} {{end}}{{.FLAGS}} {{.PATHS | default "."}}

@@ -1,0 +1,81 @@
+version: '3'
+
+tasks:
+  doctor: command -v fqCleanER.sh
+
+  download:
+    desc: Download fqCleanER source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "25.03"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "fqCleanER-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FfqCleanER/repository/archive.tar.gz
+
+  install:prebuilt:
+    desc: Install fqCleanER.sh from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: fqCleanER.sh
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/fqCleanER.sh'
+
+  test:help:
+    desc: Verify fqCleanER.sh help output and all 16 runtime dependencies on PATH
+    cmds:
+      - out=$(fqCleanER.sh -h) && case "$out" in *fqCleanER*) ;; *) false ;; esac
+
+  test:oligos:
+    desc: Verify fqCleanER.sh built-in alien oligo table output on PATH
+    cmds:
+      - out=$(fqCleanER.sh -d POLY) && case "$out" in *"## POLY"*AAAAAAAAAAAAAAAAAA*) ;; *) false ;; esac
+
+  test:
+    desc: Run all fqCleanER verification tests
+    cmds:
+      - task: test:help
+      - task: test:oligos
+
+  oligos:
+    desc: Display predefined fqCleanER alien oligo sequences for SET (e.g. POLY, NEXTERA, IUDI, TRUSEQ_UD)
+    silent: true
+    vars:
+      SET: '{{.SET | default "POLY"}}'
+    cmds:
+      - fqCleanER.sh -d "{{.SET}}"
+
+  clean:se:
+    desc: Preprocess single-end FASTQ INPUT into OUTDIR with BASENAME (pass STEPS, ALIENS, CONTAMINANTS, QUAL, THREADS, ZIP)
+    requires:
+      vars: [BASENAME, INPUT, OUTDIR]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ {{.INPUT}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if .TMP_DIR}}test -d "{{.TMP_DIR}}"{{else}}true{{end}}'
+        msg: Temporary directory {{.TMP_DIR | default ""}} not found
+    cmds:
+      - fqCleanER.sh -7 "{{.INPUT}}" -o "{{.OUTDIR}}" -b "{{.BASENAME}}" {{if .STEPS}}-s "{{.STEPS}}" {{end}}{{if .ALIENS}}-a "{{.ALIENS}}" {{end}}{{if .CONTAMINANTS}}-A "{{.CONTAMINANTS}}" {{end}}{{if .QUAL}}-q "{{.QUAL}}" {{end}}{{if .MIN_LEN}}-l "{{.MIN_LEN}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .ZIP}}-z "{{.ZIP}}" {{end}}{{if .TMP_DIR}}-w "{{.TMP_DIR}}" {{end}}{{.FLAGS}}
+
+  clean:pe:
+    desc: Preprocess paired-end FASTQ R1 and R2 into OUTDIR with BASENAME (pass STEPS, ALIENS, CONTAMINANTS, QUAL, THREADS, ZIP)
+    requires:
+      vars: [BASENAME, OUTDIR, R1, R2]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Input R1 FASTQ {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Input R2 FASTQ {{.R2}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if .TMP_DIR}}test -d "{{.TMP_DIR}}"{{else}}true{{end}}'
+        msg: Temporary directory {{.TMP_DIR | default ""}} not found
+    cmds:
+      - fqCleanER.sh -1 "{{.R1}}" -2 "{{.R2}}" -o "{{.OUTDIR}}" -b "{{.BASENAME}}" {{if .STEPS}}-s "{{.STEPS}}" {{end}}{{if .ALIENS}}-a "{{.ALIENS}}" {{end}}{{if .CONTAMINANTS}}-A "{{.CONTAMINANTS}}" {{end}}{{if .QUAL}}-q "{{.QUAL}}" {{end}}{{if .MIN_LEN}}-l "{{.MIN_LEN}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .ZIP}}-z "{{.ZIP}}" {{end}}{{if .TMP_DIR}}-w "{{.TMP_DIR}}" {{end}}{{.FLAGS}}

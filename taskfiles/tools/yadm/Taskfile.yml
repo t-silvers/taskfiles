@@ -1,0 +1,153 @@
+version: '3'
+
+tasks:
+  doctor: yadm --version
+
+  download:
+    desc: Download yadm-dev/yadm release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.5.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "yadm-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/yadm-dev/yadm/archive/refs/tags/{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install standalone yadm script (and optional yadm.1 man page) from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/yadm"
+        msg: yadm executable script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/yadm" "{{.PREFIX}}/bin/yadm"
+      - if [ -f "{{.SOURCE}}/yadm.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/yadm.1" "{{.PREFIX}}/share/man/man1/yadm.1"; fi
+
+  install:homebrew:
+    desc: Install yadm via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} yadm
+
+  install:macports:
+    desc: Install yadm via MacPorts
+    preconditions:
+      - sh: command -v port
+        msg: port not found
+    cmds:
+      - port install {{.FLAGS}} yadm
+
+  test:version:
+    desc: Verify yadm --version reports a yadm version banner on PATH
+    cmds:
+      - out=$(yadm --version) && case "$out" in *"yadm version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify yadm help prints usage and core subcommands on PATH
+    cmds:
+      - out=$(yadm help 2>&1) && case "$out" in *init*) ;; *) false ;; esac && case "$out" in *clone*) ;; *) false ;; esac && case "$out" in *list*) ;; *) false ;; esac && case "$out" in *alt*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run an isolated offline yadm init, add, list, and introspect smoke test in a temporary directory
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all yadm version, help, and isolated smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  init:
+    desc: Initialize a new yadm dotfiles repository (optional WORK_TREE and FLAGS)
+    interactive: true
+    preconditions:
+      - sh: '{{if .WORK_TREE}}test -d "{{.WORK_TREE}}"{{else}}true{{end}}'
+        msg: Work tree {{.WORK_TREE | default ""}} not found
+    cmds:
+      - yadm init {{if .WORK_TREE}}-w "{{.WORK_TREE}}" {{end}}{{.FLAGS}}
+
+  clone:
+    desc: Clone an existing dotfiles REPO with yadm (optional NO_BOOTSTRAP=true, FLAGS)
+    interactive: true
+    vars:
+      NO_BOOTSTRAP: '{{.NO_BOOTSTRAP | default "false"}}'
+    requires:
+      vars:
+        - REPO
+        - name: NO_BOOTSTRAP
+          enum: ['true', 'false']
+    preconditions:
+      - sh: case {{.REPO | default "" | shellQuote}} in -*) false ;; *) true ;; esac
+        msg: REPO must not start with '-'
+    cmds:
+      - yadm clone {{if eq .NO_BOOTSTRAP "true"}}--no-bootstrap {{end}}{{.FLAGS}} "{{.REPO}}"
+
+  status:
+    desc: Show working-tree status of yadm-managed dotfiles
+    silent: true
+    cmds:
+      - yadm status {{.FLAGS}}
+
+  diff:
+    desc: Show diff for yadm-managed dotfiles (set STAGED=true for --staged)
+    silent: true
+    vars:
+      STAGED: '{{.STAGED | default "false"}}'
+    requires:
+      vars:
+        - name: STAGED
+          enum: ['true', 'false']
+    cmds:
+      - yadm diff {{if eq .STAGED "true"}}--staged {{end}}{{.FLAGS}}
+
+  list:
+    desc: List files tracked by yadm (ALL defaults to true for -a)
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "true"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+    cmds:
+      - yadm list {{if eq .ALL "true"}}-a {{end}}{{.FLAGS}}
+
+  add:
+    desc: Stage TARGETS into the yadm dotfiles index (commit and push remain separate manual steps)
+    requires:
+      vars: [TARGETS]
+    cmds:
+      - yadm add {{.FLAGS}} -- {{.TARGETS}}
+
+  alt:
+    desc: Create symlinks and process templates for yadm alternate files
+    cmds:
+      - yadm alt {{.FLAGS}}
+
+  config:list:
+    desc: Print configured yadm settings via yadm config --list
+    silent: true
+    cmds:
+      - yadm config --list {{.FLAGS}}
+
+  introspect:
+    desc: Print internal yadm metadata for CATEGORY (commands, configs, repo, or switches)
+    silent: true
+    vars:
+      CATEGORY: '{{.CATEGORY | default "commands"}}'
+    requires:
+      vars:
+        - name: CATEGORY
+          enum: [commands, configs, repo, switches]
+    cmds:
+      - yadm introspect "{{.CATEGORY}}"

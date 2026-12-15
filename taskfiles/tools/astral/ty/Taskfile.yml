@@ -1,0 +1,92 @@
+version: '3'
+
+tasks:
+  doctor: ty version
+
+  version:
+    desc: Print ty version string (optional OUTPUT_FORMAT text|json, FLAGS)
+    silent: true
+    vars:
+      OUTPUT_FORMAT: '{{.OUTPUT_FORMAT | default "text"}}'
+    requires:
+      vars:
+        - name: OUTPUT_FORMAT
+          enum: [text, json]
+    cmds:
+      - ty version --output-format "{{.OUTPUT_FORMAT}}"{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  install:homebrew:
+    desc: Install ty via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install ty
+    cmds:
+      - brew install {{.FLAGS}} ty
+
+  install:uv:
+    desc: Install ty globally as an isolated uv tool (optional VERSION)
+    preconditions:
+      - sh: command -v uv
+        msg: uv is required to install ty via uv tool
+    cmds:
+      - uv tool install {{.FLAGS}} "ty{{if .VERSION}}=={{.VERSION}}{{end}}"
+
+  install:conda:
+    desc: Install conda-forge ty into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ty{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify ty version prints a ty version banner on PATH
+    cmds:
+      - out=$(ty version) && case "$out" in "ty "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ty --help lists core check, server, version, and explain commands on PATH
+    cmds:
+      - out=$(ty --help) && case "$out" in *check*server*version* | *check*version*server*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated offline ty type-checking and rule explanation smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run ty version, help, and offline type-checking smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  check:
+    desc: Type-check Python code with ty (optional PATHS, FLAGS)
+    cmds:
+      - ty check{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .PATHS}} {{.PATHS}}{{end}}
+
+  check:watch:
+    desc: Watch Python files and re-check with ty on changes (optional PATHS, FLAGS)
+    cmds:
+      - ty check --watch{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .PATHS}} {{.PATHS}}{{end}}
+
+  explain:
+    desc: Explain a ty diagnostic RULE (or all rules when omitted; optional OUTPUT_FORMAT text|json)
+    silent: true
+    vars:
+      OUTPUT_FORMAT: '{{.OUTPUT_FORMAT | default "text"}}'
+    requires:
+      vars:
+        - name: OUTPUT_FORMAT
+          enum: [text, json]
+    cmds:
+      - ty explain rule --output-format "{{.OUTPUT_FORMAT}}"{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .RULE}} "{{.RULE}}"{{end}}
+
+  server:
+    desc: Start the ty Language Server Protocol (LSP) server
+    cmds:
+      - ty server{{if .FLAGS}} {{.FLAGS}}{{end}}

@@ -1,0 +1,160 @@
+version: '3'
+
+tasks:
+  doctor: wget --version
+
+  download:
+    desc: Download GNU Wget source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.25.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "wget-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.gnu.org/gnu/wget/wget-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, compile, and install GNU Wget from extracted SOURCE into new PREFIX via Autotools (optional SSL=openssl|gnutls, RUN_CHECK)
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/configure"
+        msg: GNU Wget Autotools configure script not found in {{.SOURCE}}
+      - sh: '{{if .SSL}}test "{{.SSL}}" = openssl || test "{{.SSL}}" = gnutls{{else}}true{{end}}'
+        msg: Unsupported SSL backend {{.SSL | default ""}} (expected openssl or gnutls)
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{if .SSL}}--with-ssl={{.SSL}} {{end}}{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          RUN_CHECK: '{{.RUN_CHECK | default .CHECK}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install GNU Wget via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} wget
+
+  install:macports:
+    desc: Install GNU Wget via MacPorts
+    preconditions:
+      - sh: command -v port
+        msg: port not found
+    cmds:
+      - port install {{.FLAGS}} wget
+
+  install:conda:
+    desc: Install GNU Wget from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"wget{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify wget --version reports a GNU Wget version banner on PATH
+    cmds:
+      - out=$(wget --version) && case "$out" in "GNU Wget "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify wget --help lists core transfer and spider flags on PATH
+    cmds:
+      - out=$(wget --help) && case "$out" in *--output-document*) ;; *) false ;; esac && case "$out" in *--continue*) ;; *) false ;; esac && case "$out" in *--spider*) ;; *) false ;; esac
+
+  test:
+    desc: Run GNU Wget version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  fetch:
+    desc: Download URL with wget to OUTPUT or DIR (optional CONTINUE=true, NO_CONFIG=true, FLAGS)
+    vars:
+      CONTINUE: '{{.CONTINUE | default "false"}}'
+      NO_CONFIG: '{{.NO_CONFIG | default "false"}}'
+    requires:
+      vars:
+        - URL
+        - name: CONTINUE
+          enum: ['true', 'false']
+        - name: NO_CONFIG
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if and .OUTPUT .DIR}}false{{else}}true{{end}}'
+        msg: Set at most one of OUTPUT or DIR
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create download directory {{.DIR | default ""}} first
+    cmds:
+      - wget {{if eq .NO_CONFIG "true"}}--no-config {{end}}{{if eq .CONTINUE "true"}}--continue {{end}}{{if .OUTPUT}}-O "{{.OUTPUT}}" {{end}}{{if .DIR}}-P "{{.DIR}}" {{end}}{{.FLAGS}} -- "{{.URL}}"
+
+  fetch:list:
+    desc: Download URLs listed in FILE with wget into optional DIR (optional CONTINUE=true, NO_CONFIG=true, FLAGS)
+    vars:
+      CONTINUE: '{{.CONTINUE | default "false"}}'
+      NO_CONFIG: '{{.NO_CONFIG | default "false"}}'
+    requires:
+      vars:
+        - FILE
+        - name: CONTINUE
+          enum: ['true', 'false']
+        - name: NO_CONFIG
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Input URL list {{.FILE}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create download directory {{.DIR | default ""}} first
+    cmds:
+      - wget {{if eq .NO_CONFIG "true"}}--no-config {{end}}{{if eq .CONTINUE "true"}}--continue {{end}}-i "{{.FILE}}" {{if .DIR}}-P "{{.DIR}}" {{end}}{{.FLAGS}}
+
+  spider:
+    desc: Probe URL reachability with wget --spider without saving files (optional RECURSIVE=true, LEVEL, NO_PARENT=true, OUTPUT, NO_CONFIG=true)
+    vars:
+      NO_CONFIG: '{{.NO_CONFIG | default "false"}}'
+      NO_PARENT: '{{.NO_PARENT | default "true"}}'
+      RECURSIVE: '{{.RECURSIVE | default "false"}}'
+    requires:
+      vars:
+        - URL
+        - name: NO_CONFIG
+          enum: ['true', 'false']
+        - name: NO_PARENT
+          enum: ['true', 'false']
+        - name: RECURSIVE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - wget --spider --no-verbose {{if eq .NO_CONFIG "true"}}--no-config {{end}}{{if eq .RECURSIVE "true"}}--recursive {{if .LEVEL}}--level="{{.LEVEL}}" {{end}}{{if eq .NO_PARENT "true"}}--no-parent {{end}}{{end}}{{if .OUTPUT}}--output-file="{{.OUTPUT}}" {{end}}{{.FLAGS}} -- "{{.URL}}"
+
+  mirror:
+    desc: Mirror a static site or directory URL into DIR with wget (optional LEVEL, WAIT, NO_CONFIG=true, FLAGS)
+    vars:
+      NO_CONFIG: '{{.NO_CONFIG | default "false"}}'
+    requires:
+      vars:
+        - DIR
+        - URL
+        - name: NO_CONFIG
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Create mirror directory {{.DIR}} first
+    cmds:
+      - wget --mirror --no-parent --convert-links --adjust-extension --page-requisites {{if eq .NO_CONFIG "true"}}--no-config {{end}}{{if .LEVEL}}--level="{{.LEVEL}}" {{end}}{{if .WAIT}}--wait="{{.WAIT}}" {{end}}-P "{{.DIR}}" {{.FLAGS}} -- "{{.URL}}"

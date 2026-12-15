@@ -1,0 +1,72 @@
+version: '3'
+
+tasks:
+  doctor: check-jsonschema --version
+
+  default:
+    aliases: [check]
+    desc: Check JSON, YAML, or TOML FILES against built-in JSON Schema SCHEMA
+    run: always
+    shopt: [globstar]
+    requires:
+      vars: [FILES, SCHEMA]
+    cmds:
+      - check-jsonschema -v {{if .FLAGS}}{{.FLAGS}} {{end}}--builtin-schema "{{.SCHEMA}}" {{.FILES}}
+
+  check:schemafile:
+    desc: Check JSON, YAML, or TOML FILES against local or remote JSON Schema SCHEMAFILE
+    run: always
+    shopt: [globstar]
+    requires:
+      vars: [FILES, SCHEMAFILE]
+    cmds:
+      - check-jsonschema -v {{if .FLAGS}}{{.FLAGS}} {{end}}--schemafile "{{.SCHEMAFILE}}" {{.FILES}}
+
+  check:metaschema:
+    desc: Validate JSON Schema FILES against their declared metaschema
+    run: always
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - check-jsonschema -v {{if .FLAGS}}{{.FLAGS}} {{end}}--check-metaschema {{.FILES}}
+
+  check:dependabot:
+    desc: Check Dependabot configuration against Dependabot schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.DEPENDABOT_FILES | default ".github/dependabot.yml"}}'
+          FLAGS: '{{.FLAGS}}'
+          SCHEMA: vendor.dependabot
+
+  check:github-workflows:
+    desc: Check GitHub Actions workflows against GitHub Workflows schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.WORKFLOW_FILES | default ".github/workflows/*.y*ml"}}'
+          FLAGS: '{{.FLAGS}}'
+          SCHEMA: vendor.github-workflows
+
+  check:renovate:
+    desc: Check Renovate configuration against Renovate schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.RENOVATE_FILES | default "renovate.json"}}'
+          FLAGS: '{{.FLAGS}}'
+          SCHEMA: vendor.renovate
+
+  check:taskfiles:
+    desc: Check Taskfiles against Taskfile schema
+    run: always
+    cmds:
+      - task: check
+        vars:
+          FILES: '{{.TASKFILE_GLOB | default "**/Taskfile*.yml"}}'
+          FLAGS: '{{.FLAGS}}'
+          SCHEMA: vendor.taskfile

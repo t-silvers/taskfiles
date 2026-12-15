@@ -1,0 +1,80 @@
+version: '3'
+
+tasks:
+  doctor: putup --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install PyScaffold via uv (optional VERSION, EXTRAS, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{else}}pyscaffold{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating PyScaffold venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.cfg"{{else}}true{{end}}'
+        msg: PyScaffold pyproject.toml or setup.cfg not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify putup --version reports a version string on PATH
+    cmds:
+      - out=$(putup --version) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify putup --help prints core scaffolding options on PATH
+    cmds:
+      - out=$(putup --help) && case "$out" in *--package*) ;; *) false ;; esac && case "$out" in *--no-skeleton*) ;; *) false ;; esac && case "$out" in *--update*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline putup project scaffolding smoke test in an isolated temp directory on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all PyScaffold version, help, and offline scaffolding smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  putup:
+    desc: Create a new PyScaffold Python project at NAME
+    requires:
+      vars: [NAME]
+    preconditions:
+      - sh: test -d "{{.NAME | clean | dir}}"
+        msg: Create parent directory {{.NAME | clean | dir}} first
+      - sh: test ! -e "{{.NAME}}" && test ! -L "{{.NAME}}"
+        msg: Target path {{.NAME}} already exists
+    cmds:
+      - putup {{if .PACKAGE}}-p "{{.PACKAGE}}" {{end}}{{if .NAMESPACE}}-n "{{.NAMESPACE}}" {{end}}{{if .DESCRIPTION}}-d "{{.DESCRIPTION}}" {{end}}{{if .LICENSE}}-l "{{.LICENSE}}" {{end}}{{if eq (.NO_SKELETON | default "") "true"}}--no-skeleton {{end}}{{if eq (.PRETEND | default "") "true"}}--pretend {{end}}{{.FLAGS}} "{{.NAME}}"
+
+  migrate:
+    desc: Apply PyScaffold layout to an existing project directory DIR via putup --force --no-skeleton
+    requires:
+      vars: [DIR]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Existing project directory {{.DIR}} not found
+    cmds:
+      - putup --force --no-skeleton {{if .PACKAGE}}-p "{{.PACKAGE}}" {{end}}{{if .NAMESPACE}}-n "{{.NAMESPACE}}" {{end}}{{if .DESCRIPTION}}-d "{{.DESCRIPTION}}" {{end}}{{if .LICENSE}}-l "{{.LICENSE}}" {{end}}{{if eq (.PRETEND | default "") "true"}}--pretend {{end}}{{.FLAGS}} "{{.DIR}}"
+
+  update:
+    desc: Update scaffolding boilerplate in an existing PyScaffold project DIR via putup --update
+    requires:
+      vars: [DIR]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Existing PyScaffold project directory {{.DIR}} not found
+    cmds:
+      - putup --update {{if eq (.FORCE | default "") "true"}}--force {{end}}{{if eq (.PRETEND | default "") "true"}}--pretend {{end}}{{.FLAGS}} "{{.DIR}}"

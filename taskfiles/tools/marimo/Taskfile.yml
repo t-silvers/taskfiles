@@ -1,0 +1,131 @@
+version: '3'
+
+tasks:
+  doctor: marimo --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install marimo via uv (optional VERSION, EXTRAS, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{else}}marimo{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating marimo venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: marimo pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install marimo via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install marimo
+    cmds:
+      - brew install {{.FLAGS}} marimo
+
+  install:conda:
+    desc: Install conda-forge marimo into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"marimo{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify marimo --version prints a version string on PATH
+    cmds:
+      - out=$(marimo --version) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify marimo --help lists core notebook subcommands on PATH
+    cmds:
+      - out=$(marimo --help) && case "$out" in *edit*) ;; *) false ;; esac && case "$out" in *run*) ;; *) false ;; esac && case "$out" in *export*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline marimo check and script export smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run marimo version, help, and offline check/export smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  env:
+    desc: Print marimo runtime, Python, and optional dependency diagnostics
+    silent: true
+    cmds:
+      - marimo env {{.FLAGS}}
+
+  edit:
+    desc: Launch marimo interactive notebook editor (optional NOTEBOOK, HOST, PORT, WATCH, SANDBOX, HEADLESS, NO_TOKEN)
+    interactive: true
+    cmds:
+      - marimo edit {{if .HOST}}--host "{{.HOST}}" {{end}}{{if .PORT}}--port "{{.PORT}}" {{end}}{{if eq (.WATCH | default "") "true"}}--watch {{end}}{{if eq (.SANDBOX | default "") "true"}}--sandbox {{end}}{{if eq (.HEADLESS | default "") "true"}}--headless {{end}}{{if eq (.NO_TOKEN | default "") "true"}}--no-token {{end}}{{.FLAGS}}{{if .NOTEBOOK}} "{{.NOTEBOOK}}"{{end}}
+
+  run:
+    desc: Serve marimo NOTEBOOK or directory as a read-only interactive web app
+    interactive: true
+    requires:
+      vars: [NOTEBOOK]
+    preconditions:
+      - sh: test -e "{{.NOTEBOOK}}"
+        msg: Notebook path {{.NOTEBOOK}} not found
+    cmds:
+      - marimo run {{if .HOST}}--host "{{.HOST}}" {{end}}{{if .PORT}}--port "{{.PORT}}" {{end}}{{if eq (.WATCH | default "") "true"}}--watch {{end}}{{if eq (.SANDBOX | default "") "true"}}--sandbox {{end}}{{if eq (.HEADLESS | default "") "true"}}--headless {{end}}{{if eq (.NO_TOKEN | default "") "true"}}--no-token {{end}}{{if eq (.INCLUDE_CODE | default "") "true"}}--include-code {{end}}{{.FLAGS}} "{{.NOTEBOOK}}"
+
+  check:
+    desc: Lint and validate marimo notebooks at TARGET (defaults to .; optional FIX, STRICT, UNSAFE_FIXES)
+    vars:
+      TARGET: '{{.TARGET | default "."}}'
+    preconditions:
+      - sh: test -e "{{.TARGET}}"
+        msg: Target path {{.TARGET}} not found
+    cmds:
+      - marimo check {{if eq (.FIX | default "") "true"}}--fix {{end}}{{if eq (.STRICT | default "") "true"}}--strict {{end}}{{if eq (.UNSAFE_FIXES | default "") "true"}}--unsafe-fixes {{end}}{{.FLAGS}} "{{.TARGET}}"
+
+  export:
+    desc: Export marimo NOTEBOOK to FORMAT (html, html-wasm, ipynb, md, script, pdf) into OUTPUT or stdout
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "html"}}'
+    requires:
+      vars:
+        - NOTEBOOK
+        - name: FORMAT
+          enum: [html, html-wasm, ipynb, md, script, pdf]
+    preconditions:
+      - sh: test -f "{{.NOTEBOOK}}"
+        msg: Notebook file {{.NOTEBOOK}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - marimo export "{{.FORMAT}}" {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if eq (.INCLUDE_CODE | default "") "false"}}--no-include-code {{end}}{{.FLAGS}} "{{.NOTEBOOK}}"
+
+  convert:
+    desc: Convert Jupyter .ipynb or Markdown INPUT into a marimo Python notebook (OUTPUT or stdout)
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - marimo convert {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.INPUT}}"

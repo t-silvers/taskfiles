@@ -1,0 +1,107 @@
+version: '3'
+
+tasks:
+  doctor: ktImportText && ktImportTaxonomy
+
+  download:
+    desc: Download marbl/Krona GitHub release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.8.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "kronatools-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/marbl/Krona/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install KronaTools Perl scripts and assets from SOURCE into self-contained new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v perl
+        msg: perl not found
+      - sh: test -f "{{.SOURCE}}/KronaTools/install.pl" && test -d "{{.SOURCE}}/KronaTools/scripts" && test -d "{{.SOURCE}}/KronaTools/lib"
+        msg: KronaTools source (KronaTools/{install.pl,scripts,lib}) not found in {{.SOURCE}}
+      - sh: '{{if .TAXONOMY}}test -d "{{.TAXONOMY}}"{{else}}true{{end}}'
+        msg: Taxonomy directory {{.TAXONOMY | default ""}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-files.sh" "{{.SOURCE}}" "{{.PREFIX}}" {{if .TAXONOMY}}"{{.TAXONOMY}}"{{end}}'
+
+  install:conda:
+    desc: Install Bioconda krona (KronaTools) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"krona{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify ktImportText and ktImportTaxonomy on PATH print KronaTools version headers
+    cmds:
+      - out=$(ktImportText) && case "$out" in *"KronaTools "*"ktImportText"*) ;; *) false ;; esac
+      - out=$(ktImportTaxonomy) && case "$out" in *"KronaTools "*"ktImportTaxonomy"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ktImportText and ktImportTaxonomy CLI usage output lists core flags
+    cmds:
+      - out=$(ktImportText) && case "$out" in *-o*-n*-c*) ;; *) false ;; esac
+      - out=$(ktImportTaxonomy) && case "$out" in *-o*-tax*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline functional ktImportText interactive HTML chart smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all KronaTools verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  import-text:
+    desc: Build an interactive Krona HTML chart at OUTPUT from lineage text INPUT (or INPUTS) via ktImportText
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: '{{if and .INPUT .INPUTS}}false{{else if or .INPUT .INPUTS}}true{{else}}false{{end}}'
+        msg: Set exactly one of INPUT or INPUTS
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input Krona text file {{.INPUT | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - ktImportText -o "{{.OUTPUT}}" {{if .NAME}}-n "{{.NAME}}" {{end}}{{if eq (.COMBINE | default "") "true"}}-c {{end}}{{if eq (.NO_MAG | default "") "true"}}-q {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else}}{{.INPUTS}}{{end}}
+
+  import-taxonomy:
+    desc: Build an interactive Krona HTML chart at OUTPUT from NCBI taxID INPUT (or INPUTS) via ktImportTaxonomy
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: '{{if and .INPUT .INPUTS}}false{{else if or .INPUT .INPUTS}}true{{else}}false{{end}}'
+        msg: Set exactly one of INPUT or INPUTS
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input taxonomy file {{.INPUT | default ""}} not found
+      - sh: '{{if .TAXONOMY}}test -f "{{.TAXONOMY}}/taxonomy.tab"{{else}}true{{end}}'
+        msg: Krona taxonomy database {{.TAXONOMY | default ""}}/taxonomy.tab not found (run update-taxonomy first)
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - ktImportTaxonomy -o "{{.OUTPUT}}" {{if .TAXONOMY}}-tax "{{.TAXONOMY}}" {{end}}{{if .NAME}}-n "{{.NAME}}" {{end}}{{if .QUERY_COL}}-q "{{.QUERY_COL}}" {{end}}{{if .TAX_COL}}-t "{{.TAX_COL}}" {{end}}{{if .SCORE_COL}}-s "{{.SCORE_COL}}" {{end}}{{if .MAG_COL}}-m "{{.MAG_COL}}" {{end}}{{if eq (.COMBINE | default "") "true"}}-c {{end}}{{if eq (.INCLUDE | default "") "true"}}-i {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else}}{{.INPUTS}}{{end}}
+
+  update-taxonomy:
+    desc: Download and build NCBI taxonomy.tab for KronaTools (optional TAXONOMY_DIR)
+    preconditions:
+      - sh: command -v ktUpdateTaxonomy.sh
+        msg: ktUpdateTaxonomy.sh not found on PATH
+      - sh: '{{if .TAXONOMY_DIR}}test -d "{{.TAXONOMY_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create parent directory {{.TAXONOMY_DIR | default "" | clean | dir}} first
+    cmds:
+      - ktUpdateTaxonomy.sh {{if eq (.ONLY_FETCH | default "") "true"}}--only-fetch {{end}}{{if eq (.ONLY_BUILD | default "") "true"}}--only-build {{end}}{{if eq (.PRESERVE | default "") "true"}}--preserve {{end}}{{.FLAGS}} {{if .TAXONOMY_DIR}}"{{.TAXONOMY_DIR}}"{{end}}

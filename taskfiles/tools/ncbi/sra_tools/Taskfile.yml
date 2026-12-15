@@ -1,0 +1,144 @@
+version: '3'
+
+tasks:
+  doctor: prefetch --version && fasterq-dump --version && vdb-validate --version
+
+  download:prebuilt:
+    desc: Download prebuilt NCBI SRA Toolkit tarball and md5sum.txt for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.4.1"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if and (eq OS "darwin") (eq ARCH "arm64")}}mac-arm64{{else if and (eq OS "darwin") (eq ARCH "amd64")}}mac-x86_64{{else if and (eq OS "linux") (eq ARCH "amd64")}}ubuntu64{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "sratoolkit.%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - ubuntu64
+            - alma_linux64
+            - centos_linux64
+            - mac-arm64
+            - mac-x86_64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp-trace.ncbi.nlm.nih.gov/sra/sdk/{{.VERSION}}/sratoolkit.{{.VERSION}}-{{.PLATFORM}}.tar.gz
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}.md5sum.txt'
+          URL: https://ftp-trace.ncbi.nlm.nih.gov/sra/sdk/{{.VERSION}}/md5sum.txt
+
+  verify:
+    desc: Verify downloaded SRA Toolkit ARCHIVE against NCBI MD5_FILE (defaults to ARCHIVE.md5sum.txt)
+    vars:
+      MD5_FILE: '{{.MD5_FILE | default (printf "%s.md5sum.txt" .ARCHIVE)}}'
+    requires:
+      vars: [ARCHIVE]
+    cmds:
+      - task: :ref:checksum:md5
+        vars:
+          ENTRY: '{{.ENTRY_NAME}}'
+          FILE: '{{.ARCHIVE}}'
+          MD5_FILE: '{{.MD5_FILE}}'
+
+  install:prebuilt:
+    desc: Install extracted prebuilt NCBI SRA Toolkit SOURCE directory into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/prefetch" && test -x "{{.SOURCE}}/bin/fasterq-dump" && test -x "{{.SOURCE}}/bin/vdb-validate"
+        msg: Prebuilt NCBI SRA Toolkit binaries (bin/prefetch, bin/fasterq-dump, bin/vdb-validate) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - mkdir -p -- "{{.PREFIX}}"
+      - cp -Rp -- "{{.SOURCE}}/." "{{.PREFIX}}/"
+
+  install:homebrew:
+    desc: Install NCBI SRA Toolkit via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} sratoolkit
+
+  install:conda:
+    desc: Install Bioconda sra-tools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"sra-tools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify core SRA Toolkit binaries report versions on PATH
+    cmds:
+      - out=$(prefetch --version) && case "$out" in *prefetch*) ;; *) false ;; esac
+      - out=$(fasterq-dump --version) && case "$out" in *fasterq-dump*) ;; *) false ;; esac
+      - out=$(vdb-validate --version) && case "$out" in *vdb-validate*) ;; *) false ;; esac
+      - out=$(vdb-config --version) && case "$out" in *vdb-config*) ;; *) false ;; esac
+      - out=$(srapath --version) && case "$out" in *srapath*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify core SRA Toolkit binaries print CLI help on PATH
+    cmds:
+      - out=$(prefetch --help) && case "$out" in *Usage:*) ;; *) false ;; esac
+      - out=$(fasterq-dump --help) && case "$out" in *Usage:*) ;; *) false ;; esac
+      - out=$(vdb-validate --help) && case "$out" in *Usage:*) ;; *) false ;; esac
+
+  test:
+    desc: Run all offline NCBI SRA Toolkit verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  prefetch:
+    desc: Download SRA ACCESSION (or accession list file) via prefetch
+    requires:
+      vars: [ACCESSION]
+    preconditions:
+      - sh: '{{if .OUTDIR}}test -d "{{.OUTDIR}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTDIR | default ""}} first
+    cmds:
+      - prefetch {{if .OUTDIR}}--output-directory "{{.OUTDIR}}" {{end}}{{if .MAX_SIZE}}--max-size "{{.MAX_SIZE}}" {{end}}{{.FLAGS}} "{{.ACCESSION}}"
+
+  vdb-validate:
+    desc: Validate integrity of a downloaded SRA TARGET (.sra file or accession directory)
+    requires:
+      vars: [TARGET]
+    cmds:
+      - vdb-validate {{.FLAGS}} "{{.TARGET}}"
+
+  fasterq-dump:
+    desc: Extract FASTQ files from SRA TARGET (.sra file or accession) via fasterq-dump
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [TARGET]
+    preconditions:
+      - sh: '{{if .OUTDIR}}test -d "{{.OUTDIR}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTDIR | default ""}} first
+      - sh: '{{if .TEMP_DIR}}test -d "{{.TEMP_DIR}}"{{else}}true{{end}}'
+        msg: Create temp directory {{.TEMP_DIR | default ""}} first
+    cmds:
+      - fasterq-dump --threads "{{.THREADS}}" {{if .OUTDIR}}--outdir "{{.OUTDIR}}" {{end}}{{if .TEMP_DIR}}--temp "{{.TEMP_DIR}}" {{end}}{{.FLAGS}} "{{.TARGET}}"
+
+  srapath:
+    desc: Resolve local cache path or remote URL for SRA ACCESSION
+    silent: true
+    requires:
+      vars: [ACCESSION]
+    cmds:
+      - srapath {{.FLAGS}} "{{.ACCESSION}}"
+
+  vdb-config:show:
+    desc: Print current SRA Toolkit VDB configuration as XML
+    silent: true
+    cmds:
+      - vdb-config {{.FLAGS}}
+
+  vdb-config:interactive:
+    desc: Launch interactive vdb-config TUI to initialize or edit SRA Toolkit settings
+    interactive: true
+    cmds:
+      - vdb-config --interactive {{.FLAGS}}

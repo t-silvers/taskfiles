@@ -1,0 +1,102 @@
+version: '3'
+
+tasks:
+  doctor: docker desktop version
+
+  download:dmg:
+    desc: Download Docker Desktop macOS DMG for ARCH (and optional BUILD) to OUTPUT
+    vars:
+      ARCH: '{{.ARCH | default ARCH}}'
+      BASE_URL: https://desktop.docker.com/mac/main/{{.ARCH}}{{if .BUILD}}/{{.BUILD}}{{end}}
+      OUTPUT: '{{if .OUTPUT}}{{.OUTPUT}}{{else if .BUILD}}Docker-{{.ARCH}}-{{.BUILD}}.dmg{{else}}Docker-{{.ARCH}}.dmg{{end}}'
+    requires:
+      vars:
+        - name: ARCH
+          enum:
+            - amd64
+            - arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.BASE_URL}}/Docker.dmg'
+
+  download:checksums:
+    desc: Download Docker Desktop macOS SHA-256 checksums.txt for ARCH (and optional BUILD) to OUTPUT
+    vars:
+      ARCH: '{{.ARCH | default ARCH}}'
+      BASE_URL: https://desktop.docker.com/mac/main/{{.ARCH}}{{if .BUILD}}/{{.BUILD}}{{end}}
+      OUTPUT: '{{if .OUTPUT}}{{.OUTPUT}}{{else if .BUILD}}Docker-{{.ARCH}}-{{.BUILD}}-checksums.txt{{else}}Docker-{{.ARCH}}-checksums.txt{{end}}'
+    requires:
+      vars:
+        - name: ARCH
+          enum:
+            - amd64
+            - arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.BASE_URL}}/checksums.txt'
+
+  install:homebrew:
+    desc: Install Docker Desktop on macOS via Homebrew Cask
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install docker-desktop
+    cmds:
+      - brew install --cask {{.FLAGS}} docker-desktop
+
+  open-image:
+    desc: Open a downloaded Docker Desktop DMG FILE on macOS for interactive installation
+    platforms: [darwin]
+    summary: |
+      Mount a downloaded Docker Desktop .dmg image on macOS. Drag Docker.app to
+      /Applications (or run Docker.app's bundled installer per official Docker
+      docs). Opening the disk image does not confirm installation or start the
+      Docker daemon.
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: 'Image file not found: {{.FILE}}'
+    cmds:
+      - open -- "{{.FILE}}"
+
+  test:version:
+    desc: Verify docker desktop CLI plugin on PATH reports version
+    cmds:
+      - out=$(docker desktop version) && test -n "$out"
+
+  test:help:
+    desc: Verify docker desktop CLI help lists core lifecycle subcommands
+    cmds:
+      - out=$(docker desktop --help) && case "$out" in *start*status*stop*) ;; *) false ;; esac
+
+  test:
+    desc: Run Docker Desktop CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  start:
+    desc: Start Docker Desktop via the docker desktop CLI
+    cmds:
+      - docker desktop start {{.FLAGS}}
+
+  stop:
+    desc: Stop Docker Desktop via the docker desktop CLI
+    cmds:
+      - docker desktop stop {{.FLAGS}}
+
+  restart:
+    desc: Restart Docker Desktop via the docker desktop CLI
+    cmds:
+      - docker desktop restart {{.FLAGS}}
+
+  status:
+    desc: Show Docker Desktop running status via the docker desktop CLI
+    silent: true
+    cmds:
+      - docker desktop status {{.FLAGS}}

@@ -1,0 +1,89 @@
+version: '3'
+
+tasks:
+  doctor: pyGenomeTracks --version && make_tracks_file --version
+
+  install:conda:
+    desc: Create a new conda environment for pyGenomeTracks from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::pygenometracks{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install pyGenomeTracks via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}pyGenomeTracks{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating pyGenomeTracks venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: pyGenomeTracks pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify pyGenomeTracks and make_tracks_file report version strings on PATH
+    cmds:
+      - out=$(pyGenomeTracks --version) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+      - out=$(make_tracks_file --version) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify pyGenomeTracks and make_tracks_file print CLI usage on PATH
+    cmds:
+      - out=$(pyGenomeTracks --help) && case "$out" in *--tracks*) ;; *) false ;; esac && case "$out" in *--region*) ;; *) false ;; esac && case "$out" in *--outFileName*) ;; *) false ;; esac
+      - out=$(make_tracks_file --help) && case "$out" in *--trackFiles*) ;; *) false ;; esac && case "$out" in *--out*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline make_tracks_file and pyGenomeTracks BED plotting smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all pyGenomeTracks version, help, and offline plotting smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  make-tracks:
+    desc: Generate a pyGenomeTracks INI template at OUTPUT from genomic track FILES (or paths after --)
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if or .FILES .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide genomic track file path(s) via FILES or after --
+    cmds:
+      - make_tracks_file --trackFiles {{if .FILES}}{{.FILES}} {{end}}{{if .CLI_ARGS}}{{.CLI_ARGS}} {{end}}--out "{{.OUTPUT}}" {{.FLAGS}}
+
+  plot:
+    desc: Render genome browser tracks from TRACKS INI over REGION or BED into OUTPUT
+    requires:
+      vars: [OUTPUT, TRACKS]
+    preconditions:
+      - sh: test -f "{{.TRACKS}}"
+        msg: Track configuration INI {{.TRACKS}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if and .REGION .BED}}false{{else if or .REGION .BED}}true{{else}}false{{end}}'
+        msg: Set exactly one of REGION or BED
+      - sh: '{{if .BED}}test -f "{{.BED}}"{{else}}true{{end}}'
+        msg: Regions BED file {{.BED | default ""}} not found
+    cmds:
+      - pyGenomeTracks --tracks "{{.TRACKS}}" {{if .REGION}}--region "{{.REGION}}" {{end}}{{if .BED}}--BED "{{.BED}}" {{end}}{{if .TITLE}}--title "{{.TITLE}}" {{end}}{{if .WIDTH}}--width "{{.WIDTH}}" {{end}}{{if .HEIGHT}}--height "{{.HEIGHT}}" {{end}}{{if .DPI}}--dpi "{{.DPI}}" {{end}}{{if .FONT_SIZE}}--fontSize "{{.FONT_SIZE}}" {{end}}{{if .TRACK_LABEL_FRACTION}}--trackLabelFraction "{{.TRACK_LABEL_FRACTION}}" {{end}}--outFileName "{{.OUTPUT}}" {{.FLAGS}}

@@ -1,0 +1,89 @@
+version: '3'
+
+tasks:
+  doctor: treemmer -h
+
+  download:
+    desc: Download fmenardo/Treemmer standalone script for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.3"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "Treemmer_v%s.py" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/fmenardo/Treemmer/releases/download/v{{.VERSION}}/Treemmer_v{{.VERSION}}.py
+
+  install:conda:
+    desc: Install Bioconda treemmer into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"treemmer{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX, install Treemmer dependencies via uv, and install SCRIPT as treemmer (optional PYTHON, UV_FLAGS)
+    requires:
+      vars: [PREFIX, SCRIPT]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating treemmer venv
+      - sh: test -f "{{.SCRIPT}}"
+        msg: Treemmer script {{.SCRIPT}} not found
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: ete3 joblib numpy matplotlib legacy-cgi
+          PYTHON: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-wrapper.sh" "{{.SCRIPT}}" "{{.PREFIX}}"'
+
+  test:help:
+    desc: Verify treemmer -h prints phylogenetic pruning options on PATH
+    cmds:
+      - out=$(treemmer -h) && case "$out" in *--stop_at_X_leaves*--stop_at_RTL* | *--stop_at_RTL*--stop_at_X_leaves*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Newick leaf-listing and pruning smoke tests with treemmer on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Treemmer CLI help and offline phylogenetic pruning smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  prune:
+    desc: Prune redundant tips from Newick TREE with Treemmer (optional X, RTL, RESOLUTION, CPU, NO_PLOT, SOLVE_POLYTOMIES, LEAVES_PAIR, LIST_META, META_COUNT, LIST_META_COUNT, VERBOSE, FLAGS)
+    requires:
+      vars: [TREE]
+    preconditions:
+      - sh: test -f "{{.TREE}}"
+        msg: Input Newick tree {{.TREE}} not found
+      - sh: '{{if .LIST_META}}test -f "{{.LIST_META}}"{{else}}true{{end}}'
+        msg: Metadata file {{.LIST_META | default ""}} not found
+      - sh: '{{if .LIST_META_COUNT}}test -f "{{.LIST_META_COUNT}}"{{else}}true{{end}}'
+        msg: Metadata count file {{.LIST_META_COUNT | default ""}} not found
+      - sh: '{{if and .META_COUNT .LIST_META_COUNT}}false{{else}}true{{end}}'
+        msg: Set at most one of META_COUNT or LIST_META_COUNT
+    cmds:
+      - treemmer "{{.TREE}}" {{if .X}}-X {{.X}} {{end}}{{if .RTL}}-RTL {{.RTL}} {{end}}{{if .RESOLUTION}}-r "{{.RESOLUTION}}" {{end}}{{if .CPU}}-c "{{.CPU}}" {{end}}{{if eq (.NO_PLOT | default "") "true"}}-np {{end}}{{if eq (.SOLVE_POLYTOMIES | default "") "true"}}-p {{end}}{{if .LEAVES_PAIR}}-lp "{{.LEAVES_PAIR}}" {{end}}{{if .LIST_META}}-lm "{{.LIST_META}}" {{end}}{{if .META_COUNT}}-mc "{{.META_COUNT}}" {{end}}{{if .LIST_META_COUNT}}-lmc "{{.LIST_META_COUNT}}" {{end}}{{if .VERBOSE}}-v "{{.VERBOSE}}" {{end}}{{.FLAGS}}
+
+  leaves:
+    desc: Write all leaf names from Newick TREE to TREE_leaf_names_all via treemmer -sa
+    requires:
+      vars: [TREE]
+    preconditions:
+      - sh: test -f "{{.TREE}}"
+        msg: Input Newick tree {{.TREE}} not found
+    cmds:
+      - treemmer "{{.TREE}}" -sa {{.FLAGS}}

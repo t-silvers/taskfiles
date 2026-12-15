@@ -1,0 +1,87 @@
+version: '3'
+
+tasks:
+  doctor: ntcard --version
+
+  download:
+    desc: Download bcgsc/ntCard release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ntcard-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bcgsc/ntCard/releases/download/{{.VERSION}}/ntcard-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install ntCard (ntcard and nthll) from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/ntcard.cpp" && (test -f "{{.SOURCE}}/configure" || test -f "{{.SOURCE}}/autogen.sh")
+        msg: ntCard source (ntcard.cpp and configure or autogen.sh) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JOBS="{{.JOBS}}" {{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}{{if .CPPFLAGS}}CPPFLAGS={{.CPPFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}AM_CXXFLAGS="{{.AM_CXXFLAGS}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}{{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda ntcard into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ntcard{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install ntCard via Homebrew (brewsci/bio/ntcard)
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/ntcard
+
+  count:
+    desc: Estimate k-mer cardinality and frequency histogram for INPUT (or files after --) to OUT_PREFIX (-p) or OUTPUT (-o)
+    vars:
+      KMER: '{{.KMER | default "64"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    preconditions:
+      - sh: '{{if or .INPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide INPUT or one or more FASTA/FASTQ/SAM/BAM paths after --
+      - sh: '{{if and .OUT_PREFIX .OUTPUT}}false{{else if or .OUT_PREFIX .OUTPUT}}true{{else}}false{{end}}'
+        msg: Set exactly one of OUT_PREFIX (-p) or OUTPUT (-o)
+      - sh: '{{if .OUT_PREFIX}}test -d "{{.OUT_PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT_PREFIX parent directory {{.OUT_PREFIX | default "" | clean | dir}} first
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - ntcard -k "{{.KMER}}" -t "{{.THREADS}}" {{if .COV}}-c "{{.COV}}" {{end}}{{if .GAP}}-g "{{.GAP}}" {{end}}{{if .OUT_PREFIX}}-p "{{.OUT_PREFIX}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}}{{if .INPUT}} "{{.INPUT}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  test:version:
+    desc: Verify ntcard --version prints an ntCard version banner on PATH
+    cmds:
+      - out=$(ntcard --version) && case "$out" in *"ntCard "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ntcard --help prints core k-mer cardinality options on PATH
+    cmds:
+      - out=$(ntcard --help) && case "$out" in *--threads*--kmer*--pref*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline ntCard k-mer histogram smoke test on synthetic FASTA reads on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run ntCard version, help, and k-mer cardinality smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke

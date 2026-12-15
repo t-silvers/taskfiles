@@ -1,0 +1,115 @@
+version: '3'
+
+tasks:
+  doctor: kreport2krona.py -h && kreport2mpa.py -h && combine_kreports.py -h
+
+  download:
+    desc: Download jenniferlu717/KrakenTools GitHub release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "krakentools-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/jenniferlu717/KrakenTools/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install KrakenTools Python scripts from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/kreport2krona.py" && test -f "{{.SOURCE}}/combine_kreports.py" && test -f "{{.SOURCE}}/extract_kraken_reads.py"
+        msg: KrakenTools scripts not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-files.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda krakentools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"krakentools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify core KrakenTools scripts on PATH print CLI usage
+    cmds:
+      - out=$(kreport2krona.py -h) && case "$out" in *--report*--output*) ;; *) false ;; esac
+      - out=$(kreport2mpa.py -h) && case "$out" in *--report*--output*) ;; *) false ;; esac
+      - out=$(combine_kreports.py -h) && case "$out" in *--reports*--output*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional kreport2krona, kreport2mpa, and combine_kreports smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all KrakenTools verification tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  kreport2krona:
+    desc: Convert Kraken-style report INPUT to Krona text file OUTPUT
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Kraken report file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - kreport2krona.py -r "{{.INPUT}}" -o "{{.OUTPUT}}" {{if eq (.INTERMEDIATE_RANKS | default "") "true"}}--intermediate-ranks {{end}}{{.FLAGS}}
+
+  kreport2mpa:
+    desc: Convert Kraken-style report INPUT to MetaPhlAn (MPA) format OUTPUT
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Kraken report file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - kreport2mpa.py -r "{{.INPUT}}" -o "{{.OUTPUT}}" {{if eq (.DISPLAY_HEADER | default "") "true"}}--display-header {{end}}{{if eq (.PERCENTAGES | default "") "true"}}--percentages {{end}}{{if eq (.INTERMEDIATE_RANKS | default "") "true"}}--intermediate-ranks {{end}}{{if eq (.REMOVE_SPACES | default "") "true"}}--remove-spaces {{end}}{{if eq (.KEEP_SPACES | default "") "true"}}--keep-spaces {{end}}{{.FLAGS}}
+
+  combine-kreports:
+    desc: Combine multiple Kraken reports (INPUTS, space-separated) into merged report OUTPUT
+    requires:
+      vars: [INPUTS, OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - combine_kreports.py -r {{.INPUTS}} -o "{{.OUTPUT}}" {{if .SAMPLE_NAMES}}--sample-names {{.SAMPLE_NAMES}} {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if eq (.ONLY_COMBINED | default "") "true"}}--only-combined {{end}}{{.FLAGS}}
+
+  extract-reads:
+    desc: Extract FASTA/FASTQ reads matching TAXIDS from KRAKEN classification and R1 (optional R2) into OUTPUT
+    requires:
+      vars: [KRAKEN, OUTPUT, R1, TAXIDS]
+    preconditions:
+      - sh: python -c "import Bio"
+        msg: Biopython (Bio) not found in active python environment (required by extract_kraken_reads.py)
+      - sh: test -f "{{.KRAKEN}}"
+        msg: Kraken classification file {{.KRAKEN}} not found
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: '{{if .R2}}test -n "{{.OUTPUT2 | default ""}}"{{else}}true{{end}}'
+        msg: Set OUTPUT2 when extracting paired-end reads with R2
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .OUTPUT2}}test -d "{{.OUTPUT2 | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create paired output directory {{.OUTPUT2 | default "" | clean | dir}} first
+      - sh: '{{if .REPORT}}test -f "{{.REPORT}}"{{else}}true{{end}}'
+        msg: Kraken report file {{.REPORT | default ""}} not found
+    cmds:
+      - extract_kraken_reads.py -k "{{.KRAKEN}}" -s1 "{{.R1}}" {{if .R2}}-s2 "{{.R2}}" {{end}}-o "{{.OUTPUT}}" {{if .OUTPUT2}}-o2 "{{.OUTPUT2}}" {{end}}-t {{.TAXIDS}} {{if .REPORT}}-r "{{.REPORT}}" {{end}}{{if eq (.FASTQ_OUTPUT | default "") "true"}}--fastq-output {{end}}{{if eq (.INCLUDE_CHILDREN | default "") "true"}}--include-children {{end}}{{if eq (.INCLUDE_PARENTS | default "") "true"}}--include-parents {{end}}{{if eq (.EXCLUDE | default "") "true"}}--exclude {{end}}{{if .MAX}}--max "{{.MAX}}" {{end}}{{.FLAGS}}

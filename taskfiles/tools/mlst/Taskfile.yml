@@ -1,0 +1,115 @@
+version: '3'
+
+tasks:
+  doctor: mlst --version
+
+  download:
+    desc: Download tseemann/mlst release tarball (scripts, Perl modules, and bundled PubMLST DB) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.35.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "mlst-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/tseemann/mlst/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted tseemann/mlst SOURCE (bin, scripts, perl5, and bundled db) into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bin/mlst" && test -d "{{.SOURCE}}/db" && test -d "{{.SOURCE}}/perl5"
+        msg: mlst release layout (bin/mlst, db/, perl5/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda mlst (with BLAST+, any2fasta, and Perl dependencies) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"mlst{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install mlst via Homebrew (brewsci/bio/mlst)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/mlst
+
+  test:version:
+    desc: Verify mlst --version reports a version string on PATH
+    cmds:
+      - out=$(mlst --version) && case "$out" in "mlst "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify mlst --help prints core typing options on PATH
+    cmds:
+      - out=$(mlst --help) && case "$out" in *--scheme*--list*--threads*) ;; *) false ;; esac
+
+  test:check:
+    desc: Verify mlst runtime dependencies (blastn, any2fasta, Perl modules) via mlst --check on PATH
+    cmds:
+      - mlst --check
+
+  test:smoke:
+    desc: Verify mlst loads bundled PubMLST schemes offline via mlst --list on PATH
+    cmds:
+      - out=$(mlst --quiet --list) && case "$out" in *senterica*) ;; *) false ;; esac
+
+  test:
+    desc: Run all mlst version, help, dependency check, and scheme list smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:check
+      - task: test:smoke
+
+  list:
+    desc: List available PubMLST typing schemes on stdout (FORMAT=names|long|info; optional DATADIR, FLAGS)
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "names"}}'
+    requires:
+      vars:
+        - name: FORMAT
+          enum: [names, long, info]
+    preconditions:
+      - sh: '{{if .DATADIR}}test -d "{{.DATADIR}}"{{else}}true{{end}}'
+        msg: PubMLST data directory {{.DATADIR | default ""}} not found
+    cmds:
+      - mlst --quiet {{if eq .FORMAT "long"}}--longlist{{else if eq .FORMAT "info"}}--info{{else}}--list{{end}} {{if .DATADIR}}--datadir "{{.DATADIR}}" {{end}}{{.FLAGS}}
+
+  scan:
+    desc: Scan contig assembly INPUT (or FOFN / files after --) against PubMLST typing schemes
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    preconditions:
+      - sh: '{{if or .INPUT .FOFN .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide INPUT, FOFN, or assembly file path(s) after --
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input assembly file {{.INPUT | default ""}} not found
+      - sh: '{{if .FOFN}}test -f "{{.FOFN}}"{{else}}true{{end}}'
+        msg: File-of-filenames list {{.FOFN | default ""}} not found
+      - sh: '{{if and (eq (.LEGACY | default "") "true") (not .SCHEME)}}false{{else}}true{{end}}'
+        msg: LEGACY=true requires SCHEME to be set
+      - sh: '{{if .DATADIR}}test -d "{{.DATADIR}}"{{else}}true{{end}}'
+        msg: PubMLST data directory {{.DATADIR | default ""}} not found
+      - sh: '{{if .OUTFILE}}test -d "{{.OUTFILE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTFILE parent directory {{.OUTFILE | default "" | clean | dir}} first
+      - sh: '{{if .JSON}}test -d "{{.JSON | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create JSON parent directory {{.JSON | default "" | clean | dir}} first
+      - sh: '{{if .NOVEL}}test -d "{{.NOVEL | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create NOVEL parent directory {{.NOVEL | default "" | clean | dir}} first
+    cmds:
+      - mlst --threads "{{.THREADS}}" {{if .SCHEME}}--scheme "{{.SCHEME}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{if .FOFN}}--fofn "{{.FOFN}}" {{end}}{{if .LABEL}}--label "{{.LABEL}}" {{end}}{{if .OUTFILE}}--outfile "{{.OUTFILE}}" {{end}}{{if .JSON}}--json "{{.JSON}}" {{end}}{{if .NOVEL}}--novel "{{.NOVEL}}" {{end}}{{if .MINID}}--minid "{{.MINID}}" {{end}}{{if .MINCOV}}--mincov "{{.MINCOV}}" {{end}}{{if .MINSCORE}}--minscore "{{.MINSCORE}}" {{end}}{{if .BLASTDB}}--blastdb "{{.BLASTDB}}" {{end}}{{if .DATADIR}}--datadir "{{.DATADIR}}" {{end}}{{if eq (.FULL | default "") "true"}}--full {{end}}{{if eq (.CSV | default "") "true"}}--csv {{end}}{{if eq (.LEGACY | default "") "true"}}--legacy {{end}}{{if eq (.NOPATH | default "") "true"}}--nopath {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}{{if .INPUT}} "{{.INPUT}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

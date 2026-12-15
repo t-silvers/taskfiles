@@ -1,0 +1,130 @@
+version: '3'
+
+tasks:
+  doctor: command -v BMGE || command -v bmge
+
+  download:
+    desc: Download BMGE source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.00"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "BMGE-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FBMGE/repository/archive.tar.gz
+
+  install:build:
+    desc: Compile BMGE JAR and POSIX wrapper from SOURCE into new PREFIX (requires JDK >= 11)
+    vars:
+      JAR: '{{.JAR | default "jar"}}'
+      JAVAC: '{{.JAVAC | default "javac"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.JAR}}"
+        msg: Java archive tool {{.JAR}} not found
+      - sh: test -f "{{.SOURCE}}/src/BMGE.java" && test -d "{{.SOURCE}}/src/bmge"
+        msg: BMGE sources (src/BMGE.java and src/bmge/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" JAR="{{.JAR}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" "{{.TASKFILE_DIR}}/../install-jar.sh" BMGE "{{.SOURCE}}" "{{.PREFIX}}" src/BMGE.java src/bmge/Eigen.java src/bmge/MSA.java src/bmge/MSAaa.java src/bmge/MSAco.java src/bmge/MSAnt.java src/bmge/MSAry.java src/bmge/Model.java src/bmge/SMatrix.java src/bmge/Utils.java
+
+  install:native:
+    desc: Compile GraalVM native BMGE binary from SOURCE into new PREFIX
+    vars:
+      JAVAC: '{{.JAVAC | default "javac"}}'
+      NATIVE_IMAGE: '{{.NATIVE_IMAGE | default "native-image"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.NATIVE_IMAGE}}"
+        msg: GraalVM native-image {{.NATIVE_IMAGE}} not found
+      - sh: test -f "{{.SOURCE}}/src/BMGE.java" && test -d "{{.SOURCE}}/src/bmge"
+        msg: BMGE sources (src/BMGE.java and src/bmge/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" NATIVE_IMAGE="{{.NATIVE_IMAGE}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" FLAGS="{{.FLAGS}}" "{{.TASKFILE_DIR}}/../install-native.sh" BMGE "{{.SOURCE}}" "{{.PREFIX}}" src/BMGE.java src/bmge/Eigen.java src/bmge/MSA.java src/bmge/MSAaa.java src/bmge/MSAco.java src/bmge/MSAnt.java src/bmge/MSAry.java src/bmge/Model.java src/bmge/SMatrix.java src/bmge/Utils.java
+
+  install:conda:
+    desc: Install Bioconda bmge (v1.12) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bmge{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify BMGE usage output on PATH (set BIN=bmge for Bioconda)
+    vars:
+      BIN: '{{.BIN | default "BMGE"}}'
+    cmds:
+      - out=$("{{.BIN}}" 2>&1 || true) && case "$out" in *BMGE*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional BMGE v2 nucleotide MSA trimming smoke test on PATH (set BIN=bmge if needed)
+    vars:
+      BIN: '{{.BIN | default "BMGE"}}'
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh" "{{.BIN}}"'
+
+  test:
+    desc: Run all BMGE verification tests
+    cmds:
+      - task: test:help
+        vars:
+          BIN: '{{.BIN}}'
+      - task: test:smoke
+        vars:
+          BIN: '{{.BIN}}'
+
+  trim:
+    desc: Trim phylogenetically informative regions from MSA INPUT (TYPE AA, CO, or NT) to OUTPUT
+    vars:
+      BIN: '{{.BIN | default "BMGE"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: TYPE
+          enum: [AA, CO, NT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .HTML}}test -d "{{.HTML | clean | dir}}"{{else}}true{{end}}'
+        msg: Create HTML output directory {{.HTML | default "" | clean | dir}} first
+    cmds:
+      - '"{{.BIN}}" -i "{{.INPUT}}" -t "{{.TYPE}}" {{if .MATRIX}}-m "{{.MATRIX}}" {{end}}{{if .WINDOW}}-w "{{.WINDOW}}" {{end}}{{if .ENTROPY}}-e "{{.ENTROPY}}" {{end}}{{if .MAX_GAP}}-g "{{.MAX_GAP}}" {{end}}{{if .MIN_BLOCK}}-b "{{.MIN_BLOCK}}" {{end}}-o "{{.OUTPUT}}" {{if .HTML}}-oh "{{.HTML}}" {{end}}{{.FLAGS}}'
+
+  convert:
+    desc: Convert MSA INPUT (TYPE AA, CO, or NT) to FORMAT (default of) at OUTPUT without trimming
+    vars:
+      BIN: '{{.BIN | default "BMGE"}}'
+      FORMAT: '{{.FORMAT | default "of"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: TYPE
+          enum: [AA, CO, NT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - '"{{.BIN}}" -i "{{.INPUT}}" -t "{{.TYPE}}" -e 1 -g 1 "-{{.FORMAT}}" "{{.OUTPUT}}" {{.FLAGS}}'

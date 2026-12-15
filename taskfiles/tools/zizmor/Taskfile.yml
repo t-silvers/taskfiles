@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: zizmor --version
+
+  download:
+    desc: Download zizmorcore/zizmor prebuilt release archive for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.33.1"}}'
+      TARGET: '{{if .TARGET}}{{.TARGET}}{{else if eq OS "darwin"}}{{if eq ARCH "arm64"}}aarch64{{else}}x86_64{{end}}-apple-darwin{{else if eq OS "linux"}}{{if eq ARCH "arm64"}}aarch64{{else}}x86_64{{end}}-unknown-linux-gnu{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "zizmor-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - aarch64-apple-darwin
+            - x86_64-apple-darwin
+            - aarch64-unknown-linux-gnu
+            - x86_64-unknown-linux-gnu
+            - aarch64-unknown-linux-musl
+            - x86_64-unknown-linux-musl
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/zizmorcore/zizmor/releases/download/v{{.VERSION}}/zizmor-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted zizmor binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: zizmor
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/zizmor'
+
+  install:homebrew:
+    desc: Install zizmor via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} zizmor
+
+  install:cargo:
+    desc: Install zizmor via cargo install --locked (optional VERSION)
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo not found
+    cmds:
+      - cargo install --locked {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} zizmor
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install zizmor from PyPI via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: zizmor{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating zizmor venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify zizmor --version reports a version string on PATH
+    cmds:
+      - out=$(zizmor --version) && case "$out" in zizmor*[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify zizmor --help prints core auditing flags on PATH
+    cmds:
+      - out=$(zizmor --help) && case "$out" in *--offline*) ;; *) false ;; esac && case "$out" in *--persona*) ;; *) false ;; esac && case "$out" in *--format*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline zizmor clean-workflow and template-injection detection smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all zizmor version, help, and workflow-audit smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  audit:
+    aliases: [default, lint]
+    desc: Audit GitHub Actions workflows with zizmor
+    cmds:
+      - zizmor {{if eq (.OFFLINE | default "") "true"}}--offline {{end}}{{if .PERSONA}}--persona "{{.PERSONA}}" {{end}}{{if .FORMAT}}--format "{{.FORMAT}}" {{end}}{{if .MIN_SEVERITY}}--min-severity "{{.MIN_SEVERITY}}" {{end}}{{if .MIN_CONFIDENCE}}--min-confidence "{{.MIN_CONFIDENCE}}" {{end}}{{if .CONFIG}}-c "{{.CONFIG}}" {{end}}{{.FLAGS}} {{.PATHS | default "."}}
+
+  fix:
+    desc: Apply automatic zizmor fixes for PATHS (MODE defaults to safe; also unsafe-only or all)
+    vars:
+      MODE: '{{.MODE | default "safe"}}'
+    requires:
+      vars:
+        - name: MODE
+          enum: [safe, unsafe-only, all]
+    cmds:
+      - zizmor --fix={{.MODE}} {{if eq (.OFFLINE | default "") "true"}}--offline {{end}}{{if .CONFIG}}-c "{{.CONFIG}}" {{end}}{{.FLAGS}} {{.PATHS | default "."}}
+
+  completions:
+    desc: Print zizmor tab completion script for TARGET_SHELL (bash, elvish, fish, nushell, powershell, or zsh)
+    silent: true
+    vars:
+      TARGET_SHELL: '{{.TARGET_SHELL | default "zsh"}}'
+    requires:
+      vars:
+        - name: TARGET_SHELL
+          enum: [bash, elvish, fish, nushell, powershell, zsh]
+    cmds:
+      - zizmor --completions "{{.TARGET_SHELL}}"

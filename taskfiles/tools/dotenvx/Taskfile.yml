@@ -1,0 +1,93 @@
+version: '3'
+
+tasks:
+  doctor: dotenvx --version
+
+  download:
+    desc: Download dotenvx/dotenvx prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.38.2"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "dotenvx-%s-%s.tar.gz" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/dotenvx/dotenvx/releases/download/v{{.VERSION}}/dotenvx-{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt dotenvx executable from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: dotenvx
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/dotenvx'
+
+  install:homebrew:
+    desc: Install dotenvx via Homebrew (dotenvx/brew tap)
+    cmds:
+      - brew install {{.FLAGS}} dotenvx/brew/dotenvx
+
+  test:version:
+    desc: Verify dotenvx on PATH reports a version number
+    cmds:
+      - out=$(dotenvx --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify dotenvx CLI help lists core subcommands
+    cmds:
+      - out=$(dotenvx --help) && case "$out" in *run*) ;; *) false ;; esac && case "$out" in *encrypt*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated dotenvx get and run smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all dotenvx version, help, and smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Execute command after -- with environment variables injected by dotenvx
+    silent: true
+    preconditions:
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass a command after -- (e.g. task tools:dotenvx:run -- env)
+    cmds:
+      - dotenvx run {{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{.FLAGS}} -- {{.CLI_ARGS}}
+
+  get:
+    desc: Print decrypted value for KEY (or all keys when KEY is unset) via dotenvx
+    silent: true
+    cmds:
+      - dotenvx get {{if .KEY}}"{{.KEY}}" {{end}}{{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{.FLAGS}}
+
+  set:
+    desc: Set KEY to VALUE in an env file via dotenvx (encrypts by default; set PLAIN=1 for plaintext)
+    requires:
+      vars: [KEY, VALUE]
+    cmds:
+      - dotenvx set {{.KEY | shellQuote}} {{.VALUE | shellQuote}} {{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{if or (eq .PLAIN "1") (eq .PLAIN "true")}}--plain {{end}}{{.FLAGS}}
+
+  encrypt:
+    desc: Encrypt plaintext values in an env file (defaults to .env) with dotenvx
+    cmds:
+      - dotenvx encrypt {{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{.FLAGS}}
+
+  decrypt:
+    desc: Decrypt values in an env file in place via dotenvx (writes plaintext to disk; use decrypt:stdout to print only)
+    prompt: Decrypt {{.ENV_FILE | default ".env"}} in place, writing plaintext secrets to disk?
+    cmds:
+      - dotenvx decrypt {{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{.FLAGS}}
+
+  decrypt:stdout:
+    desc: Print decrypted env file contents to stdout via dotenvx without modifying files
+    silent: true
+    cmds:
+      - dotenvx decrypt --stdout {{if .ENV_FILE}}-f "{{.ENV_FILE}}" {{end}}{{if .KEYS_FILE}}-fk "{{.KEYS_FILE}}" {{end}}{{.FLAGS}}

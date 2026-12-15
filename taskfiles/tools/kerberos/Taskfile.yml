@@ -1,0 +1,29 @@
+version: '3'
+
+tasks:
+  doctor: command -v kinit klist
+
+  ticket:
+    desc: Request a Kerberos ticket for PRINCIPAL (optional FLAGS)
+    interactive: true
+    requires:
+      vars: [PRINCIPAL]
+    cmds:
+      - kinit {{.FLAGS}} "{{.PRINCIPAL}}"
+
+  status:
+    desc: Display the current Kerberos ticket cache (optional FLAGS)
+    silent: true
+    cmds:
+      - klist {{.FLAGS}}
+
+  renew:
+    desc: Renew the current renewable Kerberos ticket-granting ticket (optional FLAGS)
+    cmds:
+      - kinit -R {{.FLAGS}}
+
+  destroy:
+    desc: Destroy the current Kerberos ticket cache (optional FLAGS)
+    prompt: Destroy current Kerberos ticket cache?
+    cmds:
+      - kdestroy {{.FLAGS}}

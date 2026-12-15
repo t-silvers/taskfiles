@@ -1,0 +1,94 @@
+version: '3'
+
+tasks:
+  doctor: bactopia --version
+
+  install:conda:
+    desc: Create a new conda environment for Bactopia from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::bactopia{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify bactopia version output on PATH
+    cmds:
+      - out=$(bactopia --version) && test -n "$out"
+
+  test:help:
+    desc: Verify bactopia CLI help output on PATH
+    cmds:
+      - out=$(bactopia --help) && test -n "$out"
+
+  test:
+    desc: Run offline bactopia version and CLI help smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  test:profile:
+    desc: Run Bactopia built-in test dataset workflow with PROFILE (defaults to test,standard)
+    vars:
+      PROFILE: '{{.PROFILE | default "test,standard"}}'
+    cmds:
+      - bactopia -profile "{{.PROFILE}}" {{.FLAGS}}
+
+  workflows:
+    desc: List available Bactopia workflows and Bactopia Tools
+    silent: true
+    cmds:
+      - bactopia --list_wfs
+
+  download:
+    desc: Pre-build Conda, Docker, or Singularity environments for Bactopia workflow WF
+    vars:
+      WF: '{{.WF | default "bactopia"}}'
+    cmds:
+      - bactopia download --wf "{{.WF}}" {{.FLAGS}}
+
+  prepare:
+    desc: Generate a Bactopia sample FOFN from FASTQ or assembly directory INPUT
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -d "{{.INPUT}}"
+        msg: Input directory {{.INPUT}} not found
+    cmds:
+      - bactopia prepare --path "{{.INPUT}}" {{if .SPECIES}}--species "{{.SPECIES}}" {{end}}{{.FLAGS}}
+
+  search:
+    desc: Query ENA and SRA for public accessions matching QUERY
+    requires:
+      vars: [QUERY]
+    cmds:
+      - bactopia search --query "{{.QUERY}}" {{if .LIMIT}}--limit "{{.LIMIT}}" {{end}}{{.FLAGS}}
+
+  summary:
+    desc: Generate summary reports from a Bactopia output directory DIR
+    requires:
+      vars: [DIR]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Bactopia output directory {{.DIR}} not found
+    cmds:
+      - bactopia summary --bactopia-path "{{.DIR}}" {{.FLAGS}}
+
+  run:wf:
+    desc: Run a Bactopia Tool workflow WF on an existing Bactopia output directory DIR
+    requires:
+      vars: [DIR, WF]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Bactopia output directory {{.DIR}} not found
+    cmds:
+      - bactopia --wf "{{.WF}}" --bactopia "{{.DIR}}" {{if .PROFILE}}-profile "{{.PROFILE}}" {{end}}{{.FLAGS}}
+
+  run:nextflow:
+    desc: Run bactopia/bactopia directly via Nextflow (optional REVISION and PROFILE)
+    cmds:
+      - nextflow run bactopia/bactopia {{if .REVISION}}-r "{{.REVISION}}" {{end}}{{if .PROFILE}}-profile "{{.PROFILE}}" {{end}}{{.FLAGS}}

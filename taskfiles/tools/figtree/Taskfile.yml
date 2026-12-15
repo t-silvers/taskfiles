@@ -1,0 +1,104 @@
+version: '3'
+
+tasks:
+  doctor: out=$(figtree -help) && case "$out" in *FigTree*) ;; *) false ;; esac
+
+  download:
+    desc: Download rambaut/figtree Unix release tarball (.tgz) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.4.4"}}'
+      TAG: '{{.TAG | default (printf "v%s" (.VERSION | replace "_" ""))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FigTree_v%s.tgz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/rambaut/figtree/releases/download/{{.TAG}}/FigTree_v{{.VERSION}}.tgz
+
+  download:dmg:
+    desc: Download rambaut/figtree macOS disk image (.dmg) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.4.4"}}'
+      TAG: '{{.TAG | default (printf "v%s" (.VERSION | replace "_" ""))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FigTree.v%s.dmg" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/rambaut/figtree/releases/download/{{.TAG}}/FigTree.v{{.VERSION}}.dmg
+
+  install:prebuilt:
+    desc: Install extracted FigTree SOURCE (lib/figtree.jar) and POSIX wrapper into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/lib/figtree.jar"
+        msg: FigTree JAR {{.SOURCE}}/lib/figtree.jar not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda figtree into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"figtree{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install FigTree macOS desktop app via Homebrew Cask
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install --cask {{.FLAGS}} figtree
+
+  test:help:
+    desc: Verify figtree -help reports FigTree usage and -graphic option on PATH
+    cmds:
+      - out=$(figtree -help) && case "$out" in *FigTree*graphic*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run headless FigTree Newick-to-SVG rendering smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all FigTree CLI help and rendering smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  export:
+    desc: Render phylogenetic tree INPUT to graphic OUTPUT in FORMAT (PDF, SVG, PNG, or JPEG)
+    vars:
+      FORMAT: '{{.FORMAT | default "PDF"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: FORMAT
+          enum: [PDF, SVG, PNG, JPEG]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input tree file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - '{{if eq .HEADLESS "true"}}JAVA_TOOL_OPTIONS="-Djava.awt.headless=true" {{end}}figtree -graphic "{{.FORMAT}}" {{if .WIDTH}}-width "{{.WIDTH}}" {{end}}{{if .HEIGHT}}-height "{{.HEIGHT}}" {{end}}{{.FLAGS}} "{{.INPUT}}" "{{.OUTPUT}}"'
+
+  open:
+    desc: Launch FigTree GUI (optionally opening tree INPUT)
+    interactive: true
+    preconditions:
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input tree file {{.INPUT | default ""}} not found
+    cmds:
+      - figtree {{if eq .FAST "true"}}-fast {{end}}{{.FLAGS}}{{if .INPUT}} "{{.INPUT}}"{{end}}

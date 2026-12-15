@@ -1,0 +1,155 @@
+version: '3'
+
+tasks:
+  doctor: duckdb -init /dev/null -version
+
+  download:
+    desc: Download duckdb/duckdb prebuilt CLI tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.1"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}osx-universal{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "duckdb-cli-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - linux-amd64
+            - linux-amd64-musl
+            - linux-arm64
+            - linux-arm64-musl
+            - osx-amd64
+            - osx-arm64
+            - osx-universal
+            - windows-amd64
+            - windows-arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/duckdb/duckdb/releases/download/v{{.VERSION}}/duckdb-cli-{{.PLATFORM}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt duckdb executable from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: duckdb
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/duckdb'
+
+  install:homebrew:
+    desc: Install DuckDB CLI via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} duckdb
+
+  install:conda:
+    desc: Install conda-forge duckdb-cli into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"duckdb-cli{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify duckdb on PATH prints a version header
+    cmds:
+      - out=$(duckdb -init /dev/null -version) && case "$out" in v[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run in-memory SQL evaluation and Parquet roundtrip smoke test with duckdb on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all DuckDB version and smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  query:
+    desc: Execute SQL or FILE against optional DB via duckdb (defaults to in-memory; optional READONLY=true, FORMAT)
+    silent: true
+    vars:
+      READONLY: '{{.READONLY | default "false"}}'
+    requires:
+      vars:
+        - name: READONLY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if and .SQL .FILE}}false{{else if or .SQL .FILE}}true{{else}}false{{end}}'
+        msg: Set exactly one of SQL or FILE
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: SQL file {{.FILE | default ""}} not found
+      - sh: case "{{.FORMAT | default ""}}" in ''|ascii|box|column|csv|html|json|jsonlines|line|list|markdown|quote|table) true ;; *) false ;; esac
+        msg: Unsupported DuckDB output format {{.FORMAT | default ""}}
+    cmds:
+      - duckdb {{if eq .READONLY "true"}}-readonly {{end}}{{if .FORMAT}}-{{.FORMAT}} {{end}}{{.FLAGS}} {{if .DB}}"{{.DB}}" {{end}}{{if .SQL}}-c {{.SQL | shellQuote}}{{else}}-f "{{.FILE}}"{{end}}
+
+  csv:
+    desc: Run SQL against optional DB and emit CSV (stdout unless OUTPUT is set; optional READONLY=true, NOHEADER=true)
+    silent: true
+    vars:
+      NOHEADER: '{{.NOHEADER | default "false"}}'
+      READONLY: '{{.READONLY | default "false"}}'
+    requires:
+      vars:
+        - SQL
+        - name: NOHEADER
+          enum: ['true', 'false']
+        - name: READONLY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - '{{if .OUTPUT}}duckdb {{if eq .READONLY "true"}}-readonly {{end}}-csv {{if eq .NOHEADER "true"}}-noheader {{end}}{{.FLAGS}} {{if .DB}}"{{.DB}}" {{end}}-c {{.SQL | shellQuote}} > "{{.OUTPUT}}"{{else}}duckdb {{if eq .READONLY "true"}}-readonly {{end}}-csv {{if eq .NOHEADER "true"}}-noheader {{end}}{{.FLAGS}} {{if .DB}}"{{.DB}}" {{end}}-c {{.SQL | shellQuote}}{{end}}'
+
+  parquet:
+    desc: Export SQL query result from optional DB to Parquet OUTPUT (optional COMPRESSION, READONLY=true)
+    vars:
+      READONLY: '{{.READONLY | default "false"}}'
+    requires:
+      vars:
+        - OUTPUT
+        - SQL
+        - name: READONLY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - '{{if .COMPRESSION}}COMPRESSION={{.COMPRESSION | shellQuote}} {{end}}{{if .DB}}DB={{.DB | shellQuote}} {{end}}{{if .FLAGS}}FLAGS={{.FLAGS | shellQuote}} {{end}}READONLY="{{.READONLY}}" "{{.TASKFILE_DIR}}/export-parquet.sh" {{.SQL | shellQuote}} "{{.OUTPUT}}"'
+
+  ui:
+    desc: Launch the DuckDB local web UI (optionally opening DB; optional READONLY=true)
+    interactive: true
+    vars:
+      READONLY: '{{.READONLY | default "false"}}'
+    requires:
+      vars:
+        - name: READONLY
+          enum: ['true', 'false']
+    cmds:
+      - duckdb -ui {{if eq .READONLY "true"}}-readonly {{end}}{{.FLAGS}} {{if .DB}}"{{.DB}}"{{end}}
+
+  extension:install:
+    desc: Install a DuckDB EXTENSION such as ducklake, httpfs, spatial, excel, or ui (optional REPOSITORY)
+    requires:
+      vars: [EXTENSION]
+    preconditions:
+      - sh: case "{{.EXTENSION}}" in ''|*[!A-Za-z0-9_-]*) false ;; esac
+        msg: Invalid DuckDB extension name {{.EXTENSION}}
+      - sh: case "{{.REPOSITORY | default ""}}" in *[!A-Za-z0-9_-]*) false ;; esac
+        msg: Invalid DuckDB extension repository {{.REPOSITORY | default ""}}
+    cmds:
+      - duckdb -init /dev/null -c "INSTALL {{.EXTENSION}}{{if .REPOSITORY}} FROM {{.REPOSITORY}}{{end}};"
+
+  extension:update:
+    desc: Update all installed DuckDB extensions
+    cmds:
+      - duckdb -init /dev/null -c "UPDATE EXTENSIONS;"

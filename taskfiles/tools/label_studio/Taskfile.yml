@@ -1,0 +1,92 @@
+version: '3'
+
+tasks:
+  doctor: label-studio --help
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install label-studio via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}label-studio{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating label-studio venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: label-studio pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Label Studio via the official HumanSignal Homebrew tap
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew tap humansignal/tap
+      - brew install {{.FLAGS}} humansignal/tap/label-studio
+
+  install:conda:
+    desc: Create a new conda environment (ENV or PREFIX) and install label-studio via pip (optional PYTHON, VERSION)
+    vars:
+      PACKAGE: label-studio{{if .VERSION}}=={{.VERSION}}{{end}}
+      PYTHON: '{{.PYTHON | default "3.11"}}'
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"python={{.PYTHON}}" pip'
+          PREFIX: '{{.PREFIX}}'
+      - conda run --no-capture-output {{if .ENV}}-n "{{.ENV}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}python -m pip install {{.PIP_FLAGS}} "{{.PACKAGE}}"
+
+  test:help:
+    desc: Verify label-studio --help lists server options and subcommands on PATH
+    cmds:
+      - out=$(label-studio --help) && case "$out" in *--port*start* | *start*--port*) ;; *) false ;; esac
+
+  test:version:
+    desc: Verify label-studio version reports a version string in an isolated temp data directory on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-version.sh"'
+
+  test:
+    desc: Run label-studio CLI help and isolated version verification tests
+    cmds:
+      - task: test:help
+      - task: test:version
+
+  start:
+    desc: Start Label Studio server (default 127.0.0.1:8080; optional DATA_DIR, DATABASE, INTERNAL_HOST, HOST, PORT, NO_BROWSER, PROJECT)
+    vars:
+      INTERNAL_HOST: '{{.INTERNAL_HOST | default "127.0.0.1"}}'
+      NO_BROWSER: '{{.NO_BROWSER | default "false"}}'
+      PORT: '{{.PORT | default "8080"}}'
+    requires:
+      vars:
+        - name: NO_BROWSER
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .DATA_DIR}}test -d "{{.DATA_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create DATA_DIR parent directory {{.DATA_DIR | default "" | clean | dir}} first
+    cmds:
+      - label-studio start {{if .PROJECT}}"{{.PROJECT}}" {{end}}--internal-host "{{.INTERNAL_HOST}}" --port "{{.PORT}}" {{if .HOST}}--host "{{.HOST}}" {{end}}{{if .DATA_DIR}}--data-dir "{{.DATA_DIR}}" {{end}}{{if .DATABASE}}--database "{{.DATABASE}}" {{end}}{{if eq .NO_BROWSER "true"}}--no-browser {{end}}{{.FLAGS}}
+
+  export:
+    desc: Export annotations for PROJECT_ID in FORMAT (e.g. JSON, JSON_MIN, CSV) via label-studio export
+    requires:
+      vars: [FORMAT, PROJECT_ID]
+    preconditions:
+      - sh: '{{if .EXPORT_PATH}}test -d "{{.EXPORT_PATH | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_PATH parent directory {{.EXPORT_PATH | default "" | clean | dir}} first
+    cmds:
+      - label-studio export {{if .DATA_DIR}}--data-dir "{{.DATA_DIR}}" {{end}}{{if .DATABASE}}--database "{{.DATABASE}}" {{end}}{{if .EXPORT_PATH}}--export-path "{{.EXPORT_PATH}}" {{end}}{{.FLAGS}} "{{.PROJECT_ID}}" "{{.FORMAT}}"

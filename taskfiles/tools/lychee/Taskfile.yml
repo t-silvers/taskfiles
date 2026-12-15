@@ -1,0 +1,117 @@
+version: '3'
+
+tasks:
+  doctor: lychee --version
+
+  download:
+    desc: Download lycheeverse/lychee prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.24.2"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" (eq ARCH "arm64" | ternary "aarch64" "x86_64") (eq OS "darwin" | ternary "apple-darwin" "unknown-linux-gnu"))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "lychee-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - aarch64-apple-darwin
+            - aarch64-unknown-linux-gnu
+            - aarch64-unknown-linux-musl
+            - arm-unknown-linux-musleabi
+            - arm-unknown-linux-musleabihf
+            - armv7-unknown-linux-gnueabihf
+            - i686-unknown-linux-gnu
+            - x86_64-apple-darwin
+            - x86_64-unknown-linux-gnu
+            - x86_64-unknown-linux-musl
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lycheeverse/lychee/releases/download/lychee-v{{.VERSION}}/lychee-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install lychee binary, man page, and shell completions from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BASH_COMP: '{{.SOURCE}}/complete/lychee.bash'
+          BIN: '{{.SOURCE}}/lychee'
+          FISH_COMP: '{{.SOURCE}}/complete/lychee.fish'
+          MAN1: '{{.SOURCE}}/docs/lychee.1'
+          MAN1_ALT: '{{.SOURCE}}/lychee.1'
+          NAME: lychee
+          PREFIX: '{{.PREFIX}}'
+          ZSH_COMP: '{{.SOURCE}}/complete/_lychee'
+
+  install:cargo:
+    desc: Install lychee from crates.io via cargo (optional VERSION)
+    cmds:
+      - cargo install --locked {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} lychee
+
+  install:homebrew:
+    desc: Install lychee via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} lychee
+
+  test:version:
+    desc: Verify lychee --version prints a lychee version header on PATH
+    cmds:
+      - out=$(lychee --version) && case "$out" in lychee*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify lychee --help prints core link-checking options on PATH
+    cmds:
+      - out=$(lychee --help) && case "$out" in *--config*--format*--offline*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline local-link check and dump smoke test with lychee on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run lychee version, help, and offline link-check smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  check:
+    desc: Check links in INPUT (file, directory, or URL) or paths passed after --
+    vars:
+      CACHE: '{{.CACHE | default "false"}}'
+      NO_PROGRESS: '{{.NO_PROGRESS | default "false"}}'
+      OFFLINE: '{{.OFFLINE | default "false"}}'
+    requires:
+      vars:
+        - name: CACHE
+          enum: ['true', 'false']
+        - name: NO_PROGRESS
+          enum: ['true', 'false']
+        - name: OFFLINE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if or .INPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set INPUT or pass link-check inputs after --
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIG | default ""}} not found
+      - sh: '{{if .SITE_ROOT}}test -d "{{.SITE_ROOT}}"{{else}}true{{end}}'
+        msg: Site root directory {{.SITE_ROOT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - lychee {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{if .FORMAT}}--format "{{.FORMAT}}" {{end}}{{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if .BASE_URL}}--base-url "{{.BASE_URL}}" {{end}}{{if .SITE_ROOT}}--root-dir "{{.SITE_ROOT}}" {{end}}{{if eq .OFFLINE "true"}}--offline {{end}}{{if eq .CACHE "true"}}--cache {{end}}{{if eq .NO_PROGRESS "true"}}--no-progress {{end}}{{if .EXCLUDE}}--exclude {{.EXCLUDE | default "" | shellQuote}} {{end}}{{if .INCLUDE}}--include {{.INCLUDE | default "" | shellQuote}} {{end}}{{.FLAGS}} {{if .INPUT}}-- "{{.INPUT}}" {{end}}{{.CLI_ARGS}}
+
+  dump:
+    desc: Extract and print links from INPUT (or paths after --) without checking them
+    silent: true
+    preconditions:
+      - sh: '{{if or .INPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set INPUT or pass inputs after --
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIG | default ""}} not found
+      - sh: '{{if .SITE_ROOT}}test -d "{{.SITE_ROOT}}"{{else}}true{{end}}'
+        msg: Site root directory {{.SITE_ROOT | default ""}} not found
+    cmds:
+      - lychee --dump {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{if .BASE_URL}}--base-url "{{.BASE_URL}}" {{end}}{{if .SITE_ROOT}}--root-dir "{{.SITE_ROOT}}" {{end}}{{if .EXCLUDE}}--exclude {{.EXCLUDE | default "" | shellQuote}} {{end}}{{if .INCLUDE}}--include {{.INCLUDE | default "" | shellQuote}} {{end}}{{.FLAGS}} {{if .INPUT}}-- "{{.INPUT}}" {{end}}{{.CLI_ARGS}}

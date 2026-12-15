@@ -1,0 +1,131 @@
+version: '3'
+
+tasks:
+  doctor: tree --version
+
+  install:homebrew:
+    desc: Install tree via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} tree
+
+  install:conda:
+    desc: Install conda-forge tree into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"tree{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify tree --version prints a tree version banner on PATH
+    cmds:
+      - out=$(tree --version) && case "$out" in "tree v"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify tree --help prints core listing and filtering flags on PATH
+    cmds:
+      - out=$(tree --help 2>&1) && case "$out" in *-L*-P*-I* | *-P*-I*-L*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline directory listing, dirs-only, pruned pattern match, and JSON smoke test with tree on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run tree version, help, and offline directory listing smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  list:
+    desc: List directory tree of DIR (defaults to .; optional LEVEL, ALL=true, GITIGNORE=true, IGNORE, PATTERN, PRUNE=true, DIRS_FIRST=true, SIZES=true)
+    silent: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      ALL: '{{.ALL | default "false"}}'
+      GITIGNORE: '{{.GITIGNORE | default "false"}}'
+      PRUNE: '{{.PRUNE | default "false"}}'
+      DIRS_FIRST: '{{.DIRS_FIRST | default "false"}}'
+      SIZES: '{{.SIZES | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: GITIGNORE
+          enum: ['true', 'false']
+        - name: PRUNE
+          enum: ['true', 'false']
+        - name: DIRS_FIRST
+          enum: ['true', 'false']
+        - name: SIZES
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+    cmds:
+      - tree {{if eq .ALL "true"}}-a {{end}}{{if .LEVEL}}-L "{{.LEVEL}}" {{end}}{{if eq .GITIGNORE "true"}}--gitignore {{end}}{{if .IGNORE}}-I {{.IGNORE | default "" | shellQuote}} {{end}}{{if .PATTERN}}-P {{.PATTERN | default "" | shellQuote}} {{end}}{{if eq .PRUNE "true"}}--prune {{end}}{{if eq .DIRS_FIRST "true"}}--dirsfirst {{end}}{{if eq .SIZES "true"}}-h --du {{end}}{{.FLAGS}} -- "{{.DIR}}"
+
+  dirs:
+    desc: List directories only under DIR (defaults to .; optional LEVEL, ALL=true, GITIGNORE=true, IGNORE)
+    silent: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      ALL: '{{.ALL | default "false"}}'
+      GITIGNORE: '{{.GITIGNORE | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: GITIGNORE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+    cmds:
+      - tree -d {{if eq .ALL "true"}}-a {{end}}{{if .LEVEL}}-L "{{.LEVEL}}" {{end}}{{if eq .GITIGNORE "true"}}--gitignore {{end}}{{if .IGNORE}}-I {{.IGNORE | default "" | shellQuote}} {{end}}{{.FLAGS}} -- "{{.DIR}}"
+
+  match:
+    desc: List files matching glob PATTERN under DIR while pruning empty directories (--prune -P; optional LEVEL, IGNORE, IGNORE_CASE=true, GITIGNORE=true)
+    silent: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      IGNORE_CASE: '{{.IGNORE_CASE | default "false"}}'
+      GITIGNORE: '{{.GITIGNORE | default "false"}}'
+    requires:
+      vars:
+        - PATTERN
+        - name: IGNORE_CASE
+          enum: ['true', 'false']
+        - name: GITIGNORE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+    cmds:
+      - tree --prune {{if eq .IGNORE_CASE "true"}}--ignore-case {{end}}{{if eq .GITIGNORE "true"}}--gitignore {{end}}{{if .LEVEL}}-L "{{.LEVEL}}" {{end}}{{if .IGNORE}}-I {{.IGNORE | default "" | shellQuote}} {{end}}-P {{.PATTERN | shellQuote}} {{.FLAGS}} -- "{{.DIR}}"
+
+  json:
+    desc: Print directory tree of DIR as JSON via tree -J (defaults to .; optional LEVEL, ALL=true, GITIGNORE=true, IGNORE)
+    silent: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      ALL: '{{.ALL | default "false"}}'
+      GITIGNORE: '{{.GITIGNORE | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: GITIGNORE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+    cmds:
+      - tree -J {{if eq .ALL "true"}}-a {{end}}{{if .LEVEL}}-L "{{.LEVEL}}" {{end}}{{if eq .GITIGNORE "true"}}--gitignore {{end}}{{if .IGNORE}}-I {{.IGNORE | default "" | shellQuote}} {{end}}{{.FLAGS}} -- "{{.DIR}}"

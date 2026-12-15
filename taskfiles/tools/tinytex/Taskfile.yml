@@ -1,0 +1,119 @@
+version: '3'
+
+tasks:
+  doctor: tlmgr --version
+
+  download:
+    desc: Download rstudio/tinytex-releases prebuilt Unix .tar.xz archive for VERSION, BUNDLE, and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2026.12.04"}}'
+      BUNDLE: '{{.BUNDLE | default "TinyTeX-1"}}'
+      TARGET: '{{.TARGET | default (eq OS "darwin" | ternary "darwin" (eq ARCH "arm64" | ternary "linux-arm64" "linux-x86_64"))}}'
+      FILENAME: '{{if eq .VERSION "daily"}}{{.BUNDLE}}-{{.TARGET}}.tar.xz{{else}}{{.BUNDLE}}-{{.TARGET}}-v{{.VERSION}}.tar.xz{{end}}'
+      OUTPUT: '{{.OUTPUT | default .FILENAME}}'
+    requires:
+      vars:
+        - name: BUNDLE
+          enum:
+            - TinyTeX-0
+            - TinyTeX-1
+            - TinyTeX
+            - TinyTeX-2
+        - name: TARGET
+          enum:
+            - darwin
+            - linux-x86_64
+            - linux-arm64
+            - linuxmusl-x86_64
+    preconditions:
+      - sh: '{{if and (eq .BUNDLE "TinyTeX-2") (ne .VERSION "daily")}}false{{else}}true{{end}}'
+        msg: TinyTeX-2 (scheme-full) is only published under VERSION=daily
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/rstudio/tinytex-releases/releases/download/{{if eq .VERSION "daily"}}daily{{else}}v{{.VERSION}}{{end}}/{{.FILENAME}}
+
+  install:prebuilt:
+    desc: Install extracted TinyTeX prebuilt archive from SOURCE into new PREFIX with prefix-local bin symlinks
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: perl -mFile::Find -e 1
+        msg: Perl with File::Find is required by TinyTeX tlmgr
+      - sh: test -d "{{.SOURCE}}"
+        msg: Extracted TinyTeX source directory {{.SOURCE}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  test:version:
+    desc: Verify tlmgr --version prints a TeX Live revision banner on PATH
+    cmds:
+      - out=$(tlmgr --version) && case "$out" in *"tlmgr revision"*"TeX Live"*) ;; *) false ;; esac
+
+  test:installed:
+    desc: Verify tlmgr offline package database lists texlive.infra on PATH
+    cmds:
+      - out=$(tlmgr info --list --only-installed --data name) && case "$out" in *texlive.infra*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline tlmgr configuration and optional pdflatex PDF compilation smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run TinyTeX tlmgr version, installed database, and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:installed
+      - task: test:smoke
+
+  tlmgr:install:
+    desc: Install one or more TeX Live PACKAGES via tlmgr (space-separated PACKAGES or names after --)
+    preconditions:
+      - sh: '{{if or .PACKAGES .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide PACKAGES or package names after --
+    cmds:
+      - tlmgr install {{.FLAGS}}{{if .PACKAGES}} {{.PACKAGES}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  tlmgr:update:
+    desc: Update tlmgr and installed TeX Live packages (set SELF_ONLY=true for tlmgr only; optional PACKAGES)
+    vars:
+      SELF_ONLY: '{{.SELF_ONLY | default "false"}}'
+    requires:
+      vars:
+        - name: SELF_ONLY
+          enum: ['true', 'false']
+    cmds:
+      - tlmgr update --self {{if eq .SELF_ONLY "false"}}{{if .PACKAGES}}{{.PACKAGES}} {{else}}--all {{end}}{{end}}{{.FLAGS}}
+
+  tlmgr:search:
+    desc: Search TeX Live packages matching QUERY via tlmgr (set GLOBAL=false for local only, FILE=true for filenames)
+    silent: true
+    vars:
+      GLOBAL: '{{.GLOBAL | default "true"}}'
+      FILE: '{{.FILE | default "false"}}'
+    requires:
+      vars:
+        - QUERY
+        - name: GLOBAL
+          enum: ['true', 'false']
+        - name: FILE
+          enum: ['true', 'false']
+    cmds:
+      - tlmgr search {{if eq .GLOBAL "true"}}--global {{end}}{{if eq .FILE "true"}}--file {{end}}{{.FLAGS}} -- {{.QUERY | shellQuote}}
+
+  tlmgr:list:
+    desc: List installed TeX Live packages via tlmgr (set NAMES_ONLY=true for bare package names)
+    silent: true
+    vars:
+      NAMES_ONLY: '{{.NAMES_ONLY | default "false"}}'
+    requires:
+      vars:
+        - name: NAMES_ONLY
+          enum: ['true', 'false']
+    cmds:
+      - tlmgr info --list --only-installed {{if eq .NAMES_ONLY "true"}}--data name {{end}}{{.FLAGS}}

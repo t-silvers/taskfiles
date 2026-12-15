@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: taxpasta --version
+
+  install:conda:
+    desc: Install Bioconda taxpasta into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"taxpasta{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install taxpasta via uv (optional VERSION, EXTRAS default all, SOURCE, PYTHON)
+    vars:
+      EXTRAS: '{{.EXTRAS | default "all"}}'
+      SPEC: '{{if .SOURCE}}{{.SOURCE}}{{if ne .EXTRAS "none"}}[{{.EXTRAS}}]{{end}}{{else}}taxpasta{{if ne .EXTRAS "none"}}[{{.EXTRAS}}]{{end}}{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating taxpasta venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: taxpasta pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.SPEC}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify taxpasta --version prints a version string on PATH
+    cmds:
+      - out=$(taxpasta --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify taxpasta --help lists standardise and merge subcommands on PATH
+    cmds:
+      - out=$(taxpasta --help) && case "$out" in *standardise*merge* | *merge*standardise*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Kraken2 taxonomic profile standardise and merge smoke test with taxpasta on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run TAXPasta version, help, and offline Kraken2 standardise/merge smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  standardise:
+    aliases: [standardize]
+    desc: Standardise taxonomic PROFILE from PROFILER into OUTPUT (optional FORMAT, TAXONOMY, SUMMARISE_AT, ADD_* flags)
+    requires:
+      vars:
+        - OUTPUT
+        - PROFILE
+        - name: PROFILER
+          enum:
+            - bracken
+            - centrifuge
+            - diamond
+            - ganon
+            - kaiju
+            - kmcp
+            - kraken2
+            - krakenuniq
+            - megan6
+            - metaphlan
+            - motus
+    preconditions:
+      - sh: test -f "{{.PROFILE}}"
+        msg: Input taxonomic profile {{.PROFILE}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .TAXONOMY}}test -d "{{.TAXONOMY}}"{{else}}true{{end}}'
+        msg: Taxonomy directory {{.TAXONOMY | default ""}} not found
+      - sh: '{{if and (not .TAXONOMY) (or .SUMMARISE_AT (eq (.ADD_NAME | default "") "true") (eq (.ADD_RANK | default "") "true") (eq (.ADD_LINEAGE | default "") "true") (eq (.ADD_ID_LINEAGE | default "") "true") (eq (.ADD_RANK_LINEAGE | default "") "true"))}}false{{else}}true{{end}}'
+        msg: SUMMARISE_AT and ADD_* options require TAXONOMY pointing to a taxdump directory
+    cmds:
+      - taxpasta standardise -p "{{.PROFILER}}" -o "{{.OUTPUT}}" {{if .FORMAT}}--output-format "{{.FORMAT}}" {{end}}{{if .SUMMARISE_AT}}--summarise-at "{{.SUMMARISE_AT}}" {{end}}{{if .TAXONOMY}}--taxonomy "{{.TAXONOMY}}" {{end}}{{if eq (.ADD_NAME | default "") "true"}}--add-name {{end}}{{if eq (.ADD_RANK | default "") "true"}}--add-rank {{end}}{{if eq (.ADD_LINEAGE | default "") "true"}}--add-lineage {{end}}{{if eq (.ADD_ID_LINEAGE | default "") "true"}}--add-id-lineage {{end}}{{if eq (.ADD_RANK_LINEAGE | default "") "true"}}--add-rank-lineage {{end}}{{.FLAGS}} -- "{{.PROFILE}}"
+
+  merge:
+    desc: Standardise and merge two or more PROFILES (or SAMPLESHEET) from PROFILER into OUTPUT (optional LONG=true, FORMAT, TAXONOMY, SUMMARISE_AT, ADD_* flags)
+    requires:
+      vars:
+        - OUTPUT
+        - name: PROFILER
+          enum:
+            - bracken
+            - centrifuge
+            - diamond
+            - ganon
+            - kaiju
+            - kmcp
+            - kraken2
+            - krakenuniq
+            - megan6
+            - metaphlan
+            - motus
+    preconditions:
+      - sh: '{{if and .SAMPLESHEET (or .PROFILES .CLI_ARGS)}}false{{else if or .SAMPLESHEET .PROFILES .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide either SAMPLESHEET or two or more profiles via PROFILES or after -- (not both)
+      - sh: '{{if .SAMPLESHEET}}test -f "{{.SAMPLESHEET}}"{{else}}true{{end}}'
+        msg: Samplesheet {{.SAMPLESHEET | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .TAXONOMY}}test -d "{{.TAXONOMY}}"{{else}}true{{end}}'
+        msg: Taxonomy directory {{.TAXONOMY | default ""}} not found
+      - sh: '{{if and (not .TAXONOMY) (or .SUMMARISE_AT (eq (.ADD_NAME | default "") "true") (eq (.ADD_RANK | default "") "true") (eq (.ADD_LINEAGE | default "") "true") (eq (.ADD_ID_LINEAGE | default "") "true") (eq (.ADD_RANK_LINEAGE | default "") "true"))}}false{{else}}true{{end}}'
+        msg: SUMMARISE_AT and ADD_* options require TAXONOMY pointing to a taxdump directory
+    cmds:
+      - taxpasta merge -p "{{.PROFILER}}" -o "{{.OUTPUT}}" {{if .SAMPLESHEET}}-s "{{.SAMPLESHEET}}" {{end}}{{if .SAMPLESHEET_FORMAT}}--samplesheet-format "{{.SAMPLESHEET_FORMAT}}" {{end}}{{if .FORMAT}}--output-format "{{.FORMAT}}" {{end}}{{if eq (.LONG | default "") "true"}}--long {{end}}{{if .SUMMARISE_AT}}--summarise-at "{{.SUMMARISE_AT}}" {{end}}{{if .TAXONOMY}}--taxonomy "{{.TAXONOMY}}" {{end}}{{if eq (.ADD_NAME | default "") "true"}}--add-name {{end}}{{if eq (.ADD_RANK | default "") "true"}}--add-rank {{end}}{{if eq (.ADD_LINEAGE | default "") "true"}}--add-lineage {{end}}{{if eq (.ADD_ID_LINEAGE | default "") "true"}}--add-id-lineage {{end}}{{if eq (.ADD_RANK_LINEAGE | default "") "true"}}--add-rank-lineage {{end}}{{if eq (.IGNORE_ERRORS | default "") "true"}}--ignore-errors {{end}}{{.FLAGS}}{{if .PROFILES}} {{.PROFILES}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

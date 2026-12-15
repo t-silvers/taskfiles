@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: out=$(musket 2>&1 || true) && case "$out" in *"MUSKET (version "*) ;; *) false ;; esac
+
+  download:
+    desc: Download Musket source tarball from SourceForge for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "musket-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://sourceforge.net/projects/musket/files/musket-{{.VERSION}}.tar.gz/download
+
+  install:build:
+    desc: Compile and install Musket from extracted SOURCE into new PREFIX (overrides MACROS for MAX_SEQ_LENGTH and MAX_KMER_SIZE)
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      MAX_SEQ_LENGTH: '{{.MAX_SEQ_LENGTH | default "1000"}}'
+      MAX_KMER_SIZE: '{{.MAX_KMER_SIZE | default "28"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/main.cpp"
+        msg: Musket source (Makefile and main.cpp) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JOBS="{{.JOBS}}" MAX_SEQ_LENGTH="{{.MAX_SEQ_LENGTH}}" MAX_KMER_SIZE="{{.MAX_KMER_SIZE}}" {{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}LDLIBS="{{.LDLIBS}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  test:version:
+    desc: Verify musket prints its version banner on PATH
+    cmds:
+      - out=$(musket 2>&1 || true) && case "$out" in *"MUSKET (version "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify musket prints core CLI error-correction options on PATH
+    cmds:
+      - 'out=$(musket 2>&1 || true) && case "$out" in *"Usage: musket"*-omulti*-inorder*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run offline Musket k-mer error-correction smoke test on synthetic FASTQ reads on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Musket version, help, and error-correction smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  correct:
+    desc: Correct sequencing errors in FASTQ/FASTA INPUT (or multiple files after --) to OUTPUT (-o) or OUT_PREFIX (-omulti)
+    vars:
+      THREADS: '{{.THREADS | default "2"}}'
+      KMERS_EST: '{{.KMERS_EST | default "536870912"}}'
+    preconditions:
+      - sh: '{{if or .INPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide INPUT or one or more FASTQ/FASTA input paths after --
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input reads file {{.INPUT | default ""}} not found
+      - sh: '{{if and .OUTPUT .OUT_PREFIX}}false{{else if or .OUTPUT .OUT_PREFIX}}true{{else}}false{{end}}'
+        msg: Set exactly one of OUTPUT (-o) or OUT_PREFIX (-omulti)
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .OUT_PREFIX}}test -d "{{.OUT_PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT_PREFIX parent directory {{.OUT_PREFIX | default "" | clean | dir}} first
+    cmds:
+      - musket -p "{{.THREADS}}" {{if .KMER}}-k "{{.KMER}}" "{{.KMERS_EST}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUT_PREFIX}}-omulti "{{.OUT_PREFIX}}" {{end}}{{if eq (.INORDER | default "") "true"}}-inorder {{end}}{{if eq (.LOWERCASE | default "") "true"}}-lowercase {{end}}{{if eq (.ZLIB | default "") "true"}}-zlib 1 {{end}}{{if .MAXTRIM}}-maxtrim "{{.MAXTRIM}}" {{end}}{{if .MAXITER}}-maxiter "{{.MAXITER}}" {{end}}{{if .MAXERR}}-maxerr "{{.MAXERR}}" {{end}}{{if .MINMULTI}}-minmulti "{{.MINMULTI}}" {{end}}{{if .MULTIK}}-multik "{{.MULTIK}}" {{end}}{{.FLAGS}}{{if .INPUT}} "{{.INPUT}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

@@ -1,0 +1,45 @@
+version: '3'
+
+tasks:
+  doctor: '"{{.TASKFILE_DIR}}/module-exec.sh" doctor'
+
+  avail:
+    desc: List available Environment Modules or Lmod modules (optional QUERY, FLAGS)
+    silent: true
+    cmds:
+      - '"{{.TASKFILE_DIR}}/module-exec.sh" run avail {{.FLAGS}}{{if .QUERY}} "{{.QUERY}}"{{end}}'
+
+  list:
+    desc: List currently loaded Environment Modules or Lmod modules (optional FLAGS)
+    silent: true
+    cmds:
+      - '"{{.TASKFILE_DIR}}/module-exec.sh" run list {{.FLAGS}}'
+
+  show:
+    desc: Display modulefile contents and environment changes for MODULE (optional FLAGS)
+    silent: true
+    requires:
+      vars: [MODULE]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/module-exec.sh" run show {{.FLAGS}} "{{.MODULE}}"'
+
+  whatis:
+    desc: Show the short description for MODULE (optional FLAGS)
+    silent: true
+    requires:
+      vars: [MODULE]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/module-exec.sh" run whatis {{.FLAGS}} "{{.MODULE}}"'
+
+  spider:
+    desc: Search the full Lmod module hierarchy including compiler/MPI-dependent modules (Lmod only; optional QUERY, FLAGS)
+    silent: true
+    cmds:
+      - '"{{.TASKFILE_DIR}}/module-exec.sh" run spider {{.FLAGS}}{{if .QUERY}} "{{.QUERY}}"{{end}}'
+
+  run-inside:
+    desc: Load space-separated MODULES in a subshell and run CMD (optional PURGE=true, USE="<modulepaths>")
+    requires:
+      vars: [MODULES, CMD]
+    cmds:
+      - ENVMODULES_MODULES={{.MODULES | shellQuote}} ENVMODULES_PURGE="{{.PURGE | default "false"}}" ENVMODULES_USE={{.USE | default "" | shellQuote}} "{{.TASKFILE_DIR}}/module-exec.sh" inside {{.CMD | shellQuote}}

@@ -1,0 +1,112 @@
+version: '3'
+
+tasks:
+  doctor: curl --version
+
+  install:homebrew:
+    desc: Install curl via Homebrew (keg-only on macOS; prepend opt/curl/bin to PATH to override system curl)
+    cmds:
+      - brew install {{.FLAGS}} curl
+
+  install:conda:
+    desc: Install curl from conda-forge via conda (optional ENV or PREFIX and VERSION)
+    preconditions:
+      - sh: '{{if and .ENV .PREFIX}}false{{else}}true{{end}}'
+        msg: Set at most one of ENV or PREFIX
+    cmds:
+      - conda install -c conda-forge {{if .ENV}}-n "{{.ENV}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.FLAGS}} "curl{{if .VERSION}}={{.VERSION}}{{end}}"
+
+  test:version:
+    desc: Verify curl on PATH reports version
+    cmds:
+      - out=$(curl --version) && case "$out" in "curl "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify curl CLI help lists core options
+    cmds:
+      - out=$(curl --help) && case "$out" in *--fail*--output*) ;; *) false ;; esac
+
+  test:
+    desc: Run curl version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  download:
+    desc: Download URL to OUTPUT (skips when OUTPUT exists; prints to stdout when unset)
+    vars:
+      OUTPUT: '{{.OUTPUT | default .OUT}}'
+    requires:
+      vars: [URL]
+    status:
+      - '{{if .OUTPUT}}test -f "{{.OUTPUT}}"{{else}}false{{end}}'
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - '{{if .OUTPUT}}curl -fsSL {{.FLAGS}} -o "{{.OUTPUT}}" -- "{{.URL}}" || { rc=$?; rm -f -- "{{.OUTPUT}}"; exit "$rc"; }{{else}}curl -fsSL {{.FLAGS}} -- "{{.URL}}"{{end}}'
+
+  download:remote:
+    desc: Download URL using its remote filename into current directory or optional DIR
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create download directory {{.DIR | default ""}} first
+    cmds:
+      - '{{if .DIR}}cd "{{.DIR}}" && {{end}}curl -fsSL {{.FLAGS}} -O -- "{{.URL}}"'
+
+  download:resume:
+    desc: Download or resume URL to OUTPUT using HTTP range requests
+    vars:
+      OUTPUT: '{{.OUTPUT | default .OUT}}'
+    requires:
+      vars: [OUTPUT, URL]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - curl -fsSL -C - {{.FLAGS}} -o "{{.OUTPUT}}" -- "{{.URL}}"
+
+  get:
+    desc: Send an HTTP GET request to URL and print response body to stdout
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - curl -fsSL {{.FLAGS}} -- "{{.URL}}"
+
+  headers:
+    desc: Fetch HTTP response headers for URL via HEAD following redirects
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - curl -fsSIL {{.FLAGS}} -- "{{.URL}}"
+
+  status-code:
+    desc: Print final HTTP status code for URL after following redirects
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - curl -sSL -o /dev/null -w '%{http_code}\n' {{.FLAGS}} -- "{{.URL}}"
+
+  effective-url:
+    desc: Print final resolved URL after following redirects via HEAD
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - curl -sSIL -o /dev/null -w '%{url_effective}\n' {{.FLAGS}} -- "{{.URL}}"
+
+  post:json:
+    desc: Send an HTTP POST request with JSON BODY or DATA_FILE to URL
+    silent: true
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: '{{if and .BODY .DATA_FILE}}false{{else if .DATA_FILE}}test -f "{{.DATA_FILE}}"{{else}}test -n {{.BODY | default "" | shellQuote}}{{end}}'
+        msg: Provide either JSON BODY or an existing DATA_FILE (not both)
+    cmds:
+      - 'curl -fsSL -X POST -H "Content-Type: application/json" {{if .DATA_FILE}}--data-binary "@{{.DATA_FILE}}"{{else}}-d {{.BODY | default "" | shellQuote}}{{end}} {{.FLAGS}} -- "{{.URL}}"'

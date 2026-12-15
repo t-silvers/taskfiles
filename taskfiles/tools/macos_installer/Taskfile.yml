@@ -1,0 +1,118 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - installer -vers
+
+  test:version:
+    desc: Verify macOS installer -vers reports version on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(installer -vers) && case "$out" in *installer*v.*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify macOS installer -help lists package installation and inspection flags
+    platforms: [darwin]
+    cmds:
+      - out=$(installer -help) && case "$out" in *-pkg*-target* | *-target*-pkg*) ;; *) false ;; esac
+
+  test:
+    desc: Run macOS installer version and help verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  pkginfo:
+    desc: List package and metapackage components inside PKG without installing (optional PLIST=true)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [PKG]
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+    cmds:
+      - installer -pkginfo {{if eq (.PLIST | default "") "true"}}-plist {{end}}{{.FLAGS}} -pkg "{{.PKG}}"
+
+  dominfo:
+    desc: List valid installation domains for PKG without installing (optional PLIST=true)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [PKG]
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+    cmds:
+      - installer -dominfo {{if eq (.PLIST | default "") "true"}}-plist {{end}}{{.FLAGS}} -pkg "{{.PKG}}"
+
+  volinfo:
+    desc: List valid target volumes for PKG without installing (optional PLIST=true)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [PKG]
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+    cmds:
+      - installer -volinfo {{if eq (.PLIST | default "") "true"}}-plist {{end}}{{.FLAGS}} -pkg "{{.PKG}}"
+
+  query:
+    desc: Query package metadata FLAG (default RestartAction) for PKG without installing
+    platforms: [darwin]
+    silent: true
+    vars:
+      FLAG: '{{.FLAG | default "RestartAction"}}'
+    requires:
+      vars: [PKG]
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+    cmds:
+      - installer -query "{{.FLAG}}" {{.FLAGS}} -pkg "{{.PKG}}"
+
+  choices:
+    desc: Print customizable XML choices for PKG against TARGET (optional CHANGES_XML preview)
+    platforms: [darwin]
+    silent: true
+    vars:
+      TARGET: '{{.TARGET | default "/"}}'
+    requires:
+      vars: [PKG]
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+      - sh: '{{if .CHANGES_XML}}test -f "{{.CHANGES_XML}}"{{else}}true{{end}}'
+        msg: Choice changes XML {{.CHANGES_XML | default ""}} not found
+    cmds:
+      - installer -pkg "{{.PKG}}" -target "{{.TARGET}}" {{if .CHANGES_XML}}-showChoicesAfterApplyingChangesXML "{{.CHANGES_XML}}"{{else}}-showChoicesXML{{end}} {{.FLAGS}}
+
+  install:
+    desc: Install macOS PKG to TARGET (default CurrentUserHomeDirectory; set SUDO=true for /)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      ALLOW_UNTRUSTED: '{{.ALLOW_UNTRUSTED | default "false"}}'
+      SUDO: '{{.SUDO | default "false"}}'
+      TARGET: '{{.TARGET | default "CurrentUserHomeDirectory"}}'
+      VERBOSE_R: '{{.VERBOSE_R | default "false"}}'
+    requires:
+      vars:
+        - PKG
+        - name: ALLOW_UNTRUSTED
+          enum: ['true', 'false']
+        - name: SUDO
+          enum: ['true', 'false']
+        - name: VERBOSE_R
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.PKG}}" || test -d "{{.PKG}}"
+        msg: Package {{.PKG}} not found
+      - sh: '{{if .CHOICES_XML}}test -f "{{.CHOICES_XML}}"{{else}}true{{end}}'
+        msg: Choice changes XML {{.CHOICES_XML | default ""}} not found
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}installer {{if eq .VERBOSE_R "true"}}-verboseR {{end}}{{if eq .ALLOW_UNTRUSTED "true"}}-allowUntrusted {{end}}{{if .INSTALL_LANG}}-lang "{{.INSTALL_LANG}}" {{end}}{{if .CHOICES_XML}}-applyChoiceChangesXML "{{.CHOICES_XML}}" {{end}}{{.FLAGS}} -pkg "{{.PKG}}" -target "{{.TARGET}}"'

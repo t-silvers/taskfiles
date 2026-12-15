@@ -1,0 +1,130 @@
+version: '3'
+
+tasks:
+  doctor: hyperfine --version
+
+  download:
+    desc: Download sharkdp/hyperfine prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" (eq ARCH "arm64" | ternary "aarch64" "x86_64") (eq OS "darwin" | ternary "apple-darwin" "unknown-linux-gnu"))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "hyperfine-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - aarch64-apple-darwin
+            - aarch64-unknown-linux-gnu
+            - aarch64-unknown-linux-musl
+            - arm-unknown-linux-gnueabihf
+            - arm-unknown-linux-musleabihf
+            - i686-unknown-linux-gnu
+            - i686-unknown-linux-musl
+            - x86_64-apple-darwin
+            - x86_64-unknown-linux-gnu
+            - x86_64-unknown-linux-musl
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/sharkdp/hyperfine/releases/download/v{{.VERSION}}/hyperfine-v{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install hyperfine binary, man page, and shell completions from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BASH_COMP: '{{.SOURCE}}/autocomplete/hyperfine.bash'
+          BIN: '{{.SOURCE}}/hyperfine'
+          FISH_COMP: '{{.SOURCE}}/autocomplete/hyperfine.fish'
+          MAN1: '{{.SOURCE}}/hyperfine.1'
+          NAME: hyperfine
+          PREFIX: '{{.PREFIX}}'
+          ZSH_COMP: '{{.SOURCE}}/autocomplete/_hyperfine'
+
+  install:cargo:
+    desc: Install hyperfine from crates.io via cargo (optional VERSION)
+    cmds:
+      - cargo install --locked {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} hyperfine
+
+  install:homebrew:
+    desc: Install hyperfine via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} hyperfine
+
+  install:conda:
+    desc: Install conda-forge hyperfine into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"hyperfine{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify hyperfine --version prints a hyperfine version header on PATH
+    cmds:
+      - out=$(hyperfine --version) && case "$out" in hyperfine*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify hyperfine --help prints core benchmarking options on PATH
+    cmds:
+      - out=$(hyperfine --help) && case "$out" in *--warmup*--runs*--export-json*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run a fast offline hyperfine benchmark smoke test on PATH
+    cmds:
+      - out=$(hyperfine --style=basic --runs 2 --warmup 0 "sleep 0.01") && case "$out" in *"Benchmark 1"*) ;; *) false ;; esac
+
+  test:
+    desc: Run hyperfine version, help, and fast benchmark smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  bench:
+    desc: Benchmark CMD with hyperfine (optional WARMUP, RUNS, BENCH_SHELL, PREPARE, METRICS, and EXPORT_* paths)
+    requires:
+      vars: [CMD]
+    preconditions:
+      - sh: '{{if .EXPORT_JSON}}test -d "{{.EXPORT_JSON | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_JSON parent directory {{.EXPORT_JSON | default "" | clean | dir}} first
+      - sh: '{{if .EXPORT_MD}}test -d "{{.EXPORT_MD | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_MD parent directory {{.EXPORT_MD | default "" | clean | dir}} first
+      - sh: '{{if .EXPORT_CSV}}test -d "{{.EXPORT_CSV | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_CSV parent directory {{.EXPORT_CSV | default "" | clean | dir}} first
+    cmds:
+      - hyperfine {{if .WARMUP}}--warmup "{{.WARMUP}}" {{end}}{{if .RUNS}}--runs "{{.RUNS}}" {{end}}{{if .MIN_RUNS}}--min-runs "{{.MIN_RUNS}}" {{end}}{{if .MAX_RUNS}}--max-runs "{{.MAX_RUNS}}" {{end}}{{if .BENCH_SHELL}}--shell {{.BENCH_SHELL | default "" | shellQuote}} {{end}}{{if .PREPARE}}--prepare {{.PREPARE | default "" | shellQuote}} {{end}}{{if .METRICS}}--metrics "{{.METRICS}}" {{end}}{{if .EXPORT_JSON}}--export-json "{{.EXPORT_JSON}}" {{end}}{{if .EXPORT_MD}}--export-markdown "{{.EXPORT_MD}}" {{end}}{{if .EXPORT_CSV}}--export-csv "{{.EXPORT_CSV}}" {{end}}{{.FLAGS}} {{.CMD | default "" | shellQuote}}
+
+  compare:
+    desc: Compare benchmark timings for CMD1 and CMD2 (or multiple commands passed after --)
+    preconditions:
+      - sh: '{{if or (and .CMD1 .CMD2) .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set CMD1 and CMD2 or pass commands after --
+      - sh: '{{if .EXPORT_JSON}}test -d "{{.EXPORT_JSON | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_JSON parent directory {{.EXPORT_JSON | default "" | clean | dir}} first
+      - sh: '{{if .EXPORT_MD}}test -d "{{.EXPORT_MD | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_MD parent directory {{.EXPORT_MD | default "" | clean | dir}} first
+      - sh: '{{if .EXPORT_CSV}}test -d "{{.EXPORT_CSV | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_CSV parent directory {{.EXPORT_CSV | default "" | clean | dir}} first
+    cmds:
+      - hyperfine {{if .WARMUP}}--warmup "{{.WARMUP}}" {{end}}{{if .RUNS}}--runs "{{.RUNS}}" {{end}}{{if .BENCH_SHELL}}--shell {{.BENCH_SHELL | default "" | shellQuote}} {{end}}{{if .PREPARE}}--prepare {{.PREPARE | default "" | shellQuote}} {{end}}{{if .METRICS}}--metrics "{{.METRICS}}" {{end}}{{if .EXPORT_JSON}}--export-json "{{.EXPORT_JSON}}" {{end}}{{if .EXPORT_MD}}--export-markdown "{{.EXPORT_MD}}" {{end}}{{if .EXPORT_CSV}}--export-csv "{{.EXPORT_CSV}}" {{end}}{{.FLAGS}} {{if .CMD1}}{{.CMD1 | default "" | shellQuote}} {{end}}{{if .CMD2}}{{.CMD2 | default "" | shellQuote}} {{end}}{{.CLI_ARGS}}
+
+  param:
+    desc: Run parameterized hyperfine benchmark on CMD over comma-separated VALUES or MIN..MAX range for NAME
+    requires:
+      vars: [CMD, NAME]
+    preconditions:
+      - sh: '{{if and .VALUES (or .MIN .MAX)}}false{{else if or .VALUES (and .MIN .MAX)}}true{{else}}false{{end}}'
+        msg: Set either VALUES or both MIN and MAX (not both)
+      - sh: '{{if .EXPORT_JSON}}test -d "{{.EXPORT_JSON | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_JSON parent directory {{.EXPORT_JSON | default "" | clean | dir}} first
+      - sh: '{{if .EXPORT_MD}}test -d "{{.EXPORT_MD | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create EXPORT_MD parent directory {{.EXPORT_MD | default "" | clean | dir}} first
+    cmds:
+      - hyperfine {{if .VALUES}}--parameter-list "{{.NAME}}" "{{.VALUES}}" {{else}}--parameter-scan "{{.NAME}}" "{{.MIN}}" "{{.MAX}}" {{if .STEP}}--parameter-step-size "{{.STEP}}" {{end}}{{end}}{{if .WARMUP}}--warmup "{{.WARMUP}}" {{end}}{{if .RUNS}}--runs "{{.RUNS}}" {{end}}{{if .BENCH_SHELL}}--shell {{.BENCH_SHELL | default "" | shellQuote}} {{end}}{{if .METRICS}}--metrics "{{.METRICS}}" {{end}}{{if .EXPORT_JSON}}--export-json "{{.EXPORT_JSON}}" {{end}}{{if .EXPORT_MD}}--export-markdown "{{.EXPORT_MD}}" {{end}}{{.FLAGS}} {{.CMD | default "" | shellQuote}}

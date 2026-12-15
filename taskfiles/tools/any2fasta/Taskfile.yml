@@ -1,0 +1,58 @@
+version: '3'
+
+tasks:
+  doctor: any2fasta -v
+
+  download:
+    desc: Download tseemann/any2fasta release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.8.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "any2fasta-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/tseemann/any2fasta/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install any2fasta script from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: any2fasta
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/any2fasta'
+
+  install:conda:
+    desc: Install any2fasta from Bioconda into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"any2fasta{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install any2fasta via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} any2fasta
+
+  test:
+    desc: Run version and FASTQ-to-FASTA smoke tests (optional PREFIX/BIN_DIR or PATH)
+    vars:
+      BIN_PREFIX: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/{{else if .PREFIX}}{{.PREFIX | clean}}/bin/{{end}}'
+    cmds:
+      - out=$("{{.BIN_PREFIX}}any2fasta" -v) && case "$out" in any2fasta*) ;; *) false ;; esac
+      - out=$(printf '@s1\nAACG\n+\nIIII\n' | "{{.BIN_PREFIX}}any2fasta" -q -) && test "$out" = "$(printf '>s1\nAACG')"
+
+  convert:
+    desc: Convert sequence file INPUT (defaults to stdin) to FASTA on stdout
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - any2fasta {{.FLAGS}} -- "{{.INPUT}}"

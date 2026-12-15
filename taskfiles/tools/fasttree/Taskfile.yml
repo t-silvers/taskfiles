@@ -1,0 +1,126 @@
+version: '3'
+
+tasks:
+  doctor: command -v FastTree || command -v fasttree
+
+  download:
+    desc: Download morgannprice/fasttree single-file C source for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.2.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FastTree-%s.c" .VERSION)}}'
+      URL: '{{if hasPrefix "2.1." .VERSION}}https://raw.githubusercontent.com/morgannprice/fasttree/main/old/FastTree-{{.VERSION}}.c{{else}}https://raw.githubusercontent.com/morgannprice/fasttree/v{{.VERSION}}/FastTree.c{{end}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.URL}}'
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 AVX2 FastTree VARIANT (FastTree or FastTreeMP) to OUTPUT
+    vars:
+      VARIANT: '{{.VARIANT | default "FastTree"}}'
+      OUTPUT: '{{.OUTPUT | default .VARIANT}}'
+    requires:
+      vars:
+        - name: VARIANT
+          enum: [FastTree, FastTreeMP]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://morgannprice.github.io/fasttree/{{.VARIANT}}
+
+  install:build:
+    desc: Compile FastTree.c from SOURCE (file or directory) into new PREFIX with optional PRECISION and OPENMP
+    vars:
+      PRECISION: '{{.PRECISION | default "double"}}'
+      OPENMP: '{{.OPENMP | default "false"}}'
+      BINARY_NAME: '{{if .BINARY_NAME}}{{.BINARY_NAME}}{{else if eq .OPENMP "true"}}FastTreeMP{{else}}FastTree{{end}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: PRECISION
+          enum: [double, single]
+        - name: OPENMP
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.SOURCE}}" || test -f "{{.SOURCE}}/FastTree.c"
+        msg: FastTree C source file not found at {{.SOURCE}} (or {{.SOURCE}}/FastTree.c)
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}PRECISION="{{.PRECISION}}" OPENMP="{{.OPENMP}}" BINARY_NAME="{{.BINARY_NAME}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:prebuilt:
+    desc: Install downloaded prebuilt FastTree BINARY into new PREFIX
+    vars:
+      BINARY_NAME: '{{.BINARY_NAME | default (.BINARY | default "" | base)}}'
+    requires:
+      vars: [BINARY, PREFIX]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: '{{.BINARY_NAME}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.BINARY}}'
+
+  install:conda:
+    desc: Install Bioconda fasttree into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"fasttree{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install FastTree via Homebrew Bio (brewsci/bio/fasttree)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/fasttree
+
+  test:version:
+    desc: Verify FastTree -help reports a version banner on PATH (override with BIN)
+    vars:
+      BIN: '{{.BIN | default "FastTree"}}'
+    cmds:
+      - out=$("{{.BIN}}" -help 2>&1) && case "$out" in *"FastTree "[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional FastTree protein and nucleotide tree inference smoke tests on PATH (override with BIN)
+    vars:
+      BIN: '{{.BIN | default "FastTree"}}'
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh" "{{.BIN}}"'
+
+  test:
+    desc: Run all FastTree version and functional smoke tests
+    cmds:
+      - task: test:version
+        vars:
+          BIN: '{{.BIN}}'
+      - task: test:smoke
+        vars:
+          BIN: '{{.BIN}}'
+
+  run:
+    desc: Infer approximately-ML phylogeny from alignment INPUT into Newick OUTPUT
+    vars:
+      BIN: '{{.BIN | default "FastTree"}}'
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .LOG}}test -d "{{.LOG | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create log directory {{.LOG | default "" | clean | dir}} first
+    cmds:
+      - '{{if .THREADS}}OMP_NUM_THREADS="{{.THREADS}}" {{end}}"{{.BIN}}" {{if eq .NT "true"}}-nt {{end}}{{if .MODEL}}-{{.MODEL}} {{end}}{{if eq .GAMMA "true"}}-gamma {{end}}{{if eq .FASTEST "true"}}-fastest {{end}}{{if .LOG}}-log "{{.LOG}}" {{end}}-out "{{.OUTPUT}}" {{.FLAGS}} "{{.INPUT}}"'

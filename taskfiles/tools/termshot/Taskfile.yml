@@ -1,0 +1,89 @@
+version: '3'
+
+tasks:
+  doctor: termshot --version
+
+  download:
+    desc: Download homeport/termshot prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.6.1"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "termshot_%s_%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - darwin_amd64
+            - darwin_arm64
+            - linux_amd64
+            - linux_arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/homeport/termshot/releases/download/v{{.VERSION}}/termshot_{{.VERSION}}_{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install termshot binary from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: termshot
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/termshot'
+
+  install:homebrew:
+    desc: Install termshot via Homebrew (core formula termshot)
+    cmds:
+      - brew install {{.FLAGS}} termshot
+
+  install:go:
+    desc: Install termshot from source via go install (optional VERSION tag, default latest)
+    vars:
+      REF: '{{if .VERSION}}v{{.VERSION | default "" | trimPrefix "v"}}{{else}}latest{{end}}'
+    cmds:
+      - go install {{.FLAGS}} "github.com/homeport/termshot/cmd/termshot@{{.REF}}"
+
+  test:version:
+    desc: Verify termshot --version prints a termshot version line on PATH
+    cmds:
+      - out=$(termshot --version) && case "$out" in *termshot*version*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify termshot --help prints core screenshot flags on PATH
+    cmds:
+      - out=$(termshot --help) && case "$out" in *--filename*--show-cmd* | *--show-cmd*--filename*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run an offline termshot PNG render smoke test via --raw-read on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run termshot version, help, and offline PNG rendering smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  capture:
+    desc: Capture command CMD (or RAW_READ file, or command after --) into PNG OUTPUT (default out.png)
+    vars:
+      OUTPUT: '{{.OUTPUT | default "out.png"}}'
+    preconditions:
+      - sh: '{{if and .RAW_READ (or .CMD .CLI_ARGS)}}false{{else if or .RAW_READ .CMD .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide either RAW_READ or a command via CMD or after -- (not both)
+      - sh: '{{if and .CMD .CLI_ARGS}}false{{else}}true{{end}}'
+        msg: Set either CMD or command arguments after -- (not both)
+      - sh: '{{if and .RAW_READ (ne .RAW_READ "-")}}test -f "{{.RAW_READ}}"{{else}}true{{end}}'
+        msg: Raw input file {{.RAW_READ | default ""}} not found
+      - sh: '{{if and .RAW_WRITE (ne .RAW_WRITE "-")}}test -d "{{.RAW_WRITE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create RAW_WRITE parent directory {{.RAW_WRITE | default "" | clean | dir}} first
+      - sh: '{{if and (not .RAW_WRITE) (ne (.CLIPBOARD | default "") "true")}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if and (not .RAW_WRITE) (ne (.CLIPBOARD | default "") "true")}}case "{{.OUTPUT}}" in *.png) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: OUTPUT {{.OUTPUT}} must end with .png
+    cmds:
+      - termshot {{if .RAW_READ}}--raw-read "{{.RAW_READ}}" {{end}}{{if .RAW_WRITE}}--raw-write "{{.RAW_WRITE}}" {{else if eq (.CLIPBOARD | default "") "true"}}--clipboard {{else}}--filename "{{.OUTPUT}}" {{end}}{{if eq (.SHOW_CMD | default "") "true"}}--show-cmd {{end}}{{if .COLUMNS}}--columns "{{.COLUMNS}}" {{end}}{{if .MARGIN}}--margin "{{.MARGIN}}" {{end}}{{if .PADDING}}--padding "{{.PADDING}}" {{end}}{{if eq (.NO_DECORATION | default "") "true"}}--no-decoration {{end}}{{if eq (.NO_SHADOW | default "") "true"}}--no-shadow {{end}}{{if eq (.CLIP_CANVAS | default "") "true"}}--clip-canvas {{end}}{{.FLAGS}}{{if .CMD}} -- {{.CMD | default "" | shellQuote}}{{else if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}

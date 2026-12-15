@@ -1,0 +1,103 @@
+version: '3'
+
+tasks:
+  doctor: npm --version
+
+  test:version:
+    desc: Verify npm --version prints a semantic version string on PATH
+    cmds:
+      - out=$(npm --version) && case "$out" in [0-9]*.[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify npm install --help and cache --help print subcommand usage on PATH
+    cmds:
+      - out=$(npm install --help) && case "$out" in *"npm install"*) ;; *) false ;; esac
+      - out=$(npm cache --help) && case "$out" in *"npm cache clean"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline npm package metadata and dry-run pack smoke test in an isolated temp workspace on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run npm version, help, and offline isolated workspace smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  install:
+    desc: Install npm project dependencies or PACKAGES (optional PREFIX dir, GLOBAL=true, SAVE_DEV=true, SAVE_EXACT=true, IGNORE_SCRIPTS=true, DRY_RUN=true)
+    preconditions:
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX}}"{{else}}true{{end}}'
+        msg: Target directory {{.PREFIX | default ""}} not found
+      - sh: '{{if and (eq (.GLOBAL | default "") "true") (not .PACKAGES)}}false{{else}}true{{end}}'
+        msg: GLOBAL=true requires PACKAGES to be set
+      - sh: '{{if and (ne (.GLOBAL | default "") "true") (not .PACKAGES)}}test -f "{{.PREFIX | default "."}}/package.json"{{else}}true{{end}}'
+        msg: package.json not found in {{.PREFIX | default "."}}; specify PACKAGES or a valid PREFIX
+    cmds:
+      - npm {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}install {{if eq (.GLOBAL | default "") "true"}}--global {{end}}{{if eq (.SAVE_DEV | default "") "true"}}--save-dev {{end}}{{if eq (.SAVE_EXACT | default "") "true"}}--save-exact {{end}}{{if eq (.IGNORE_SCRIPTS | default "") "true"}}--ignore-scripts {{end}}{{if eq (.DRY_RUN | default "") "true"}}--dry-run {{end}}{{.FLAGS}}{{if .PACKAGES}} {{.PACKAGES}}{{end}}
+
+  ci:
+    desc: Perform a reproducible clean install from package-lock.json in PREFIX (defaults to .; optional OMIT, IGNORE_SCRIPTS=true, DRY_RUN=true)
+    vars:
+      PREFIX: '{{.PREFIX | default "."}}'
+    preconditions:
+      - sh: test -f "{{.PREFIX}}/package.json"
+        msg: package.json not found in {{.PREFIX}}
+      - sh: test -f "{{.PREFIX}}/package-lock.json" || test -f "{{.PREFIX}}/npm-shrinkwrap.json"
+        msg: package-lock.json or npm-shrinkwrap.json not found in {{.PREFIX}}
+    cmds:
+      - npm --prefix "{{.PREFIX}}" ci {{if .OMIT}}--omit "{{.OMIT}}" {{end}}{{if eq (.IGNORE_SCRIPTS | default "") "true"}}--ignore-scripts {{end}}{{if eq (.DRY_RUN | default "") "true"}}--dry-run {{end}}{{.FLAGS}}
+
+  outdated:
+    desc: Check for outdated npm packages in PREFIX (defaults to .; optional GLOBAL=true, ALL=true, LONG=true, JSON=true)
+    silent: true
+    preconditions:
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX}}"{{else}}true{{end}}'
+        msg: Target directory {{.PREFIX | default ""}} not found
+      - sh: '{{if ne (.GLOBAL | default "") "true"}}test -f "{{.PREFIX | default "."}}/package.json"{{else}}true{{end}}'
+        msg: package.json not found in {{.PREFIX | default "."}}
+    cmds:
+      - npm {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}outdated {{if eq (.GLOBAL | default "") "true"}}--global {{end}}{{if eq (.ALL | default "") "true"}}--all {{end}}{{if eq (.LONG | default "") "true"}}--long {{end}}{{if eq (.JSON | default "") "true"}}--json {{end}}{{.FLAGS}}
+
+  audit:
+    desc: Run an npm security vulnerability audit in PREFIX (defaults to .; optional AUDIT_LEVEL, OMIT, JSON=true, SIGNATURES=true)
+    vars:
+      PREFIX: '{{.PREFIX | default "."}}'
+    preconditions:
+      - sh: test -f "{{.PREFIX}}/package.json"
+        msg: package.json not found in {{.PREFIX}}
+      - sh: test -f "{{.PREFIX}}/package-lock.json" || test -f "{{.PREFIX}}/npm-shrinkwrap.json"
+        msg: package-lock.json or npm-shrinkwrap.json not found in {{.PREFIX}}
+    cmds:
+      - npm --prefix "{{.PREFIX}}" audit {{if eq (.SIGNATURES | default "") "true"}}signatures {{end}}{{if .AUDIT_LEVEL}}--audit-level "{{.AUDIT_LEVEL}}" {{end}}{{if .OMIT}}--omit "{{.OMIT}}" {{end}}{{if eq (.JSON | default "") "true"}}--json {{end}}{{.FLAGS}}
+
+  run:
+    desc: Run package.json lifecycle SCRIPT in PREFIX (defaults to .; pass script arguments after --)
+    vars:
+      PREFIX: '{{.PREFIX | default "."}}'
+    requires:
+      vars: [SCRIPT]
+    preconditions:
+      - sh: test -f "{{.PREFIX}}/package.json"
+        msg: package.json not found in {{.PREFIX}}
+    cmds:
+      - npm --prefix "{{.PREFIX}}" run {{.FLAGS}} "{{.SCRIPT}}"{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  cache:path:
+    desc: Print npm effective cache directory path
+    silent: true
+    cmds:
+      - npm config get cache {{.FLAGS}}
+
+  cache:clean:
+    desc: Clear npm _cacache entries offline with safe log isolation (optional CACHE parent directory; preserves _npx cache)
+    prompt: Stop active npm processes first. Clear npm _cacache entries (preserving _npx)?
+    preconditions:
+      - sh: '{{if .CACHE}}test -d "{{.CACHE}}" && test "{{.CACHE | default "" | hasPrefix "/"}}" = true{{else}}true{{end}}'
+        msg: CACHE must be an existing absolute directory (pass the parent such as ~/.npm, not _cacache)
+      - sh: '{{if .CACHE}}test "$(basename -- "{{.CACHE | default "" | clean}}")" != _cacache{{else}}true{{end}}'
+        msg: Pass the npm cache parent directory (e.g. ~/.npm), not _cacache itself
+    cmds:
+      - npm {{if .CACHE}}--cache "{{.CACHE}}" {{end}}--offline --ignore-scripts --no-audit --no-fund --update-notifier=false --logs-dir=/dev/null --logs-max=0 --timing=false cache clean --force {{.FLAGS}}

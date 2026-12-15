@@ -1,0 +1,110 @@
+version: '3'
+
+tasks:
+  doctor: rsync --version
+
+  install:homebrew:
+    desc: Install GNU rsync via Homebrew (replaces macOS openrsync when Homebrew bin precedes /usr/bin)
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install rsync
+    cmds:
+      - brew install {{.FLAGS}} rsync
+
+  install:conda:
+    desc: Install conda-forge rsync into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"rsync{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify rsync --version reports an rsync or openrsync version banner on PATH
+    cmds:
+      - out=$(rsync --version) && case "$out" in *rsync*"protocol version "* | *rsync*"version "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify rsync --help prints usage and core filter/delete flags on PATH
+    cmds:
+      - out=$(rsync --help) && case "$out" in *--exclude*--delete* | *--delete*--exclude*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run an isolated offline rsync dry-run, directory-contents sync, and exclude smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run rsync version, help, and offline sync smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  sync-dir:
+    desc: Archive-sync contents of directory SRC into DST (optional DRY_RUN, DELETE, ITEMIZE, VERBOSE, ONE_FS, COMPRESS, EXCLUDE, FLAGS)
+    vars:
+      COMPRESS: '{{.COMPRESS | default "false"}}'
+      DELETE: '{{.DELETE | default "false"}}'
+      DRY_RUN: '{{.DRY_RUN | default "false"}}'
+      ITEMIZE: '{{.ITEMIZE | default "false"}}'
+      ONE_FS: '{{.ONE_FS | default "false"}}'
+      VERBOSE: '{{.VERBOSE | default "false"}}'
+    requires:
+      vars:
+        - SRC
+        - DST
+        - name: COMPRESS
+          enum: ['true', 'false']
+        - name: DELETE
+          enum: ['true', 'false']
+        - name: DRY_RUN
+          enum: ['true', 'false']
+        - name: ITEMIZE
+          enum: ['true', 'false']
+        - name: ONE_FS
+          enum: ['true', 'false']
+        - name: VERBOSE
+          enum: ['true', 'false']
+    cmds:
+      - rsync -a {{if eq .DRY_RUN "true"}}-n {{end}}{{if eq .ITEMIZE "true"}}-i {{end}}{{if eq .VERBOSE "true"}}-v {{end}}{{if eq .ONE_FS "true"}}-x {{end}}{{if eq .COMPRESS "true"}}-z {{end}}{{if eq .DELETE "true"}}--delete {{end}}{{if .EXCLUDE}}--exclude={{.EXCLUDE | default "" | shellQuote}} {{end}}{{.FLAGS}} -- "{{.SRC | trimSuffix "/"}}/" "{{.DST}}"
+
+  dry-run:
+    desc: Preview archive-sync of directory SRC contents into DST without writing changes (rsync -ani)
+    requires:
+      vars: [SRC, DST]
+    cmds:
+      - task: sync-dir
+        vars:
+          COMPRESS: '{{.COMPRESS}}'
+          DELETE: '{{.DELETE}}'
+          DRY_RUN: 'true'
+          DST: '{{.DST}}'
+          EXCLUDE: '{{.EXCLUDE}}'
+          FLAGS: '{{.FLAGS}}'
+          ITEMIZE: 'true'
+          ONE_FS: '{{.ONE_FS}}'
+          SRC: '{{.SRC}}'
+          VERBOSE: '{{.VERBOSE}}'
+
+  copy-file:
+    desc: Copy a single file SRC to DST with rsync -a (optional DRY_RUN, VERBOSE, COMPRESS, FLAGS)
+    vars:
+      COMPRESS: '{{.COMPRESS | default "false"}}'
+      DRY_RUN: '{{.DRY_RUN | default "false"}}'
+      VERBOSE: '{{.VERBOSE | default "false"}}'
+    requires:
+      vars:
+        - SRC
+        - DST
+        - name: COMPRESS
+          enum: ['true', 'false']
+        - name: DRY_RUN
+          enum: ['true', 'false']
+        - name: VERBOSE
+          enum: ['true', 'false']
+    cmds:
+      - rsync -a {{if eq .DRY_RUN "true"}}-n {{end}}{{if eq .VERBOSE "true"}}-v {{end}}{{if eq .COMPRESS "true"}}-z {{end}}{{.FLAGS}} -- "{{.SRC}}" "{{.DST}}"

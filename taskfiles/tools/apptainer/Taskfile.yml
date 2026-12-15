@@ -1,0 +1,122 @@
+version: '3'
+
+tasks:
+  doctor: apptainer --version
+
+  download:
+    desc: Download apptainer/apptainer source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.6.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "apptainer-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/apptainer/apptainer/releases/download/v{{.VERSION}}/apptainer-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install unprivileged Apptainer from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v go
+        msg: Go toolchain is required to build Apptainer
+      - sh: command -v make
+        msg: make is required to build Apptainer
+      - sh: test -x "{{.SOURCE}}/mconfig"
+        msg: Apptainer mconfig script not found in {{.SOURCE}}
+      - sh: '{{if .BUILDDIR}}test -d "{{.BUILDDIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create BUILDDIR parent directory {{.BUILDDIR | default "" | clean | dir}} first
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JOBS="{{.JOBS | default "1"}}" {{if .MCONFIG_FLAGS}}MCONFIG_FLAGS={{.MCONFIG_FLAGS | shellQuote}} {{end}}{{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"{{if .BUILDDIR}} "{{.BUILDDIR}}"{{end}}
+
+  install:conda:
+    desc: Install Apptainer from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"apptainer{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify apptainer on PATH reports version
+    cmds:
+      - out=$(apptainer --version) && case "$out" in apptainer*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify apptainer CLI help lists core subcommands
+    cmds:
+      - out=$(apptainer help) && case "$out" in *build*exec*pull*run*) ;; *) false ;; esac
+
+  test:
+    desc: Run Apptainer CLI version and help smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  pull:
+    desc: Pull container image from URI to optional OUTPUT SIF path
+    requires:
+      vars: [URI]
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} pull {{if .ARCH}}--arch "{{.ARCH}}" {{end}}{{.FLAGS}} {{if .OUTPUT}}"{{.OUTPUT}}" {{end}}"{{.URI}}"
+
+  build:
+    desc: Build an Apptainer image at OUTPUT from SOURCE (definition file or URI)
+    requires:
+      vars: [OUTPUT, SOURCE]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} build {{.FLAGS}} "{{.OUTPUT}}" "{{.SOURCE}}"
+
+  exec:
+    desc: Execute a command inside container IMAGE (optional BIND, HOME_BIND; pass command and args after --)
+    requires:
+      vars: [IMAGE]
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} exec {{if .BIND}}--bind "{{.BIND}}" {{end}}{{if .HOME_BIND}}--home "{{.HOME_BIND}}" {{end}}{{.FLAGS}} "{{.IMAGE}}" {{.CLI_ARGS}}
+
+  run:
+    desc: Run default runscript of container IMAGE (optional BIND, HOME_BIND, args after --)
+    requires:
+      vars: [IMAGE]
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} run {{if .BIND}}--bind "{{.BIND}}" {{end}}{{if .HOME_BIND}}--home "{{.HOME_BIND}}" {{end}}{{.FLAGS}} "{{.IMAGE}}" {{.CLI_ARGS}}
+
+  shell:
+    desc: Open an interactive shell inside container IMAGE (optional BIND, HOME_BIND)
+    interactive: true
+    requires:
+      vars: [IMAGE]
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} shell {{if .BIND}}--bind "{{.BIND}}" {{end}}{{if .HOME_BIND}}--home "{{.HOME_BIND}}" {{end}}{{.FLAGS}} "{{.IMAGE}}"
+
+  inspect:
+    desc: Show metadata and labels for container IMAGE
+    silent: true
+    requires:
+      vars: [IMAGE]
+    cmds:
+      - apptainer {{.GLOBAL_FLAGS}} inspect {{.FLAGS}} "{{.IMAGE}}"
+
+  cache:list:
+    desc: List cached Apptainer OCI/SIF images and disk usage
+    silent: true
+    cmds:
+      - apptainer cache list {{.FLAGS}}
+
+  cache:clean:
+    desc: Clean cached Apptainer images (pass FLAGS=--force to skip prompt)
+    cmds:
+      - apptainer cache clean {{.FLAGS}}

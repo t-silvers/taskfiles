@@ -1,0 +1,141 @@
+version: '3'
+
+tasks:
+  doctor: dbt --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install dbt-core with ADAPTER via uv (defaults to duckdb)
+    vars:
+      ADAPTER: '{{.ADAPTER | default "duckdb"}}'
+      PACKAGES: '{{if or (eq .ADAPTER "core") (eq .ADAPTER "none")}}"dbt-core{{if .VERSION}}=={{.VERSION}}{{end}}"{{else}}"dbt-core{{if .VERSION}}=={{.VERSION}}{{end}}" "dbt-{{.ADAPTER}}{{if .ADAPTER_VERSION}}=={{.ADAPTER_VERSION}}{{end}}"{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating dbt venv
+      - sh: case "{{.ADAPTER}}" in *[[:space:]]* | "") false ;; *) true ;; esac
+        msg: ADAPTER must be a single adapter name (e.g. duckdb, postgres, snowflake, core)
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '{{.PACKAGES}}'
+          PYTHON: '{{.PREFIX}}'
+
+  install:conda:
+    desc: Install dbt-core and ADAPTER from conda-forge into an existing conda ENV or PREFIX (defaults to duckdb)
+    vars:
+      ADAPTER: '{{.ADAPTER | default "duckdb"}}'
+      PACKAGES: '{{if or (eq .ADAPTER "core") (eq .ADAPTER "none")}}"dbt-core{{if .VERSION}}={{.VERSION}}{{end}}"{{else}}"dbt-core{{if .VERSION}}={{.VERSION}}{{end}}" "dbt-{{.ADAPTER}}{{if .ADAPTER_VERSION}}={{.ADAPTER_VERSION}}{{end}}"{{end}}'
+    preconditions:
+      - sh: case "{{.ADAPTER}}" in *[[:space:]]* | "") false ;; *) true ;; esac
+        msg: ADAPTER must be a single adapter name (e.g. duckdb, postgres, snowflake, core)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '{{.PACKAGES}}'
+          PREFIX: '{{.PREFIX}}'
+
+  smoke:version:
+    desc: Verify dbt on PATH reports version and installed adapter plugins
+    cmds:
+      - out=$(dbt --version) && case "$out" in *Core:* | *dbt*) ;; *) false ;; esac
+
+  smoke:help:
+    desc: Verify dbt CLI help lists core workflow subcommands
+    cmds:
+      - out=$(dbt --help) && case "$out" in *build*compile*debug*deps*run*test*) ;; *) false ;; esac
+
+  smoke:
+    desc: Run dbt version and CLI help verification tests
+    cmds:
+      - task: smoke:version
+      - task: smoke:help
+
+  debug:
+    desc: Validate dbt project, profiles configuration, and database connection
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt debug {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{.FLAGS}}
+
+  deps:
+    desc: Install dbt project package dependencies declared in packages.yml
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt deps {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{.FLAGS}}
+
+  compile:
+    desc: Compile dbt models and tests into executable SQL without running them
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt compile {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .SELECT}}--select "{{.SELECT}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}
+
+  run:
+    desc: Execute dbt models against the configured target database
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt run {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .SELECT}}--select "{{.SELECT}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}
+
+  test:
+    desc: Run dbt schema and data tests against the configured target database
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt test {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .SELECT}}--select "{{.SELECT}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}
+
+  build:
+    desc: Run dbt seeds, snapshots, models, and tests in DAG order
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt build {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .SELECT}}--select "{{.SELECT}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}
+
+  docs:generate:
+    desc: Generate dbt project documentation catalog and manifest artifacts
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt docs generate {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .SELECT}}--select "{{.SELECT}}" {{end}}{{if .EXCLUDE}}--exclude "{{.EXCLUDE}}" {{end}}{{.FLAGS}}
+
+  docs:serve:
+    desc: Serve generated dbt project documentation site locally (optional PORT)
+    interactive: true
+    preconditions:
+      - sh: '{{if .PROJECT_DIR}}test -d "{{.PROJECT_DIR}}"{{else}}true{{end}}'
+        msg: Project directory {{.PROJECT_DIR | default ""}} not found
+      - sh: '{{if .PROFILES_DIR}}test -d "{{.PROFILES_DIR}}"{{else}}true{{end}}'
+        msg: Profiles directory {{.PROFILES_DIR | default ""}} not found
+    cmds:
+      - dbt docs serve {{if .PROJECT_DIR}}--project-dir "{{.PROJECT_DIR}}" {{end}}{{if .PROFILES_DIR}}--profiles-dir "{{.PROFILES_DIR}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .TARGET}}--target "{{.TARGET}}" {{end}}{{if .PORT}}--port "{{.PORT}}" {{end}}{{.FLAGS}}

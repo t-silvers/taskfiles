@@ -1,0 +1,156 @@
+version: '3'
+
+tasks:
+  doctor: nucmer --version
+
+  download:
+    desc: Download mummer4/mummer official release source tarball (with pre-generated configure) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.0.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "mummer-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/mummer4/mummer/releases/download/v{{.VERSION}}/mummer-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, compile, and install MUMmer4 from extracted SOURCE into new PREFIX (requires GCC on macOS)
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v perl
+        msg: perl not found
+      - sh: test -f "{{.SOURCE}}/configure" || test -f "{{.SOURCE}}/configure.ac"
+        msg: MUMmer4 configure or configure.ac not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          CXX: '{{.CXX}}'
+          CXXFLAGS: '{{.CXXFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          RUN_CHECK: '{{.RUN_CHECK}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:conda:
+    desc: Install Bioconda mummer4 into an existing conda ENV or PREFIX (package mummer4; Bioconda mummer is legacy 3.23)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"mummer4{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install MUMmer4 via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} mummer
+
+  test:version:
+    desc: Verify nucmer --version reports a version string on PATH
+    cmds:
+      - out=$(nucmer --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify nucmer, promer, delta-filter, show-coords, and show-snps help outputs on PATH
+    cmds:
+      - out=$(nucmer --help 2>&1) && case "$out" in *--prefix*--threads*) ;; *) false ;; esac
+      - out=$(promer -h 2>&1) && case "$out" in *promer*Reference*Query*) ;; *) false ;; esac
+      - out=$(delta-filter -h 2>&1) && case "$out" in *deltafile*) ;; *) false ;; esac
+      - out=$(show-coords -h 2>&1) && case "$out" in *deltafile*) ;; *) false ;; esac
+      - out=$(show-snps -h 2>&1) && case "$out" in *deltafile*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline nucmer, delta-filter, show-coords, and show-snps alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all MUMmer4 version, help, and alignment smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  nucmer:
+    desc: Align nucleotide sequences in QUERY against REF with nucmer (optional PREFIX, DELTA, THREADS, MINMATCH, MINCLUSTER, MUM, MAXMATCH, FLAGS)
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [QUERY, REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -f "{{.QUERY}}"
+        msg: Query FASTA {{.QUERY}} not found
+      - sh: '{{if and .PREFIX .DELTA}}false{{else}}true{{end}}'
+        msg: Set at most one of PREFIX or DELTA
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+      - sh: '{{if .DELTA}}test -d "{{.DELTA | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create DELTA parent directory {{.DELTA | default "" | clean | dir}} first
+      - sh: '{{if and (eq (.MUM | default "") "true") (eq (.MAXMATCH | default "") "true")}}false{{else}}true{{end}}'
+        msg: Set at most one of MUM=true or MAXMATCH=true
+    cmds:
+      - nucmer --threads "{{.THREADS}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .DELTA}}--delta "{{.DELTA}}" {{end}}{{if .MINMATCH}}--minmatch "{{.MINMATCH}}" {{end}}{{if .MINCLUSTER}}--mincluster "{{.MINCLUSTER}}" {{end}}{{if eq (.MUM | default "") "true"}}--mum {{end}}{{if eq (.MAXMATCH | default "") "true"}}--maxmatch {{end}}{{.FLAGS}} "{{.REF}}" "{{.QUERY}}"
+
+  promer:
+    desc: Align six-frame protein translations of QUERY against REF with promer (optional PREFIX, MINMATCH, MINCLUSTER, MUM, MAXMATCH, FLAGS)
+    requires:
+      vars: [QUERY, REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -f "{{.QUERY}}"
+        msg: Query FASTA {{.QUERY}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+      - sh: '{{if and (eq (.MUM | default "") "true") (eq (.MAXMATCH | default "") "true")}}false{{else}}true{{end}}'
+        msg: Set at most one of MUM=true or MAXMATCH=true
+    cmds:
+      - promer {{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{if .MINMATCH}}-l "{{.MINMATCH}}" {{end}}{{if .MINCLUSTER}}-c "{{.MINCLUSTER}}" {{end}}{{if eq (.MUM | default "") "true"}}--mum {{end}}{{if eq (.MAXMATCH | default "") "true"}}--maxmatch {{end}}{{.FLAGS}} "{{.REF}}" "{{.QUERY}}"
+
+  delta-filter:
+    desc: Filter MUMmer DELTA alignments to stdout (optional ONE_TO_ONE, MANY_TO_MANY, GLOBAL, MIN_IDENTITY, MIN_LENGTH, FLAGS)
+    silent: true
+    requires:
+      vars: [DELTA]
+    preconditions:
+      - sh: test -f "{{.DELTA}}"
+        msg: Delta file {{.DELTA}} not found
+    cmds:
+      - delta-filter {{if eq (.ONE_TO_ONE | default "") "true"}}-1 {{end}}{{if eq (.MANY_TO_MANY | default "") "true"}}-m {{end}}{{if eq (.GLOBAL | default "") "true"}}-g {{end}}{{if .MIN_IDENTITY}}-i "{{.MIN_IDENTITY}}" {{end}}{{if .MIN_LENGTH}}-l "{{.MIN_LENGTH}}" {{end}}{{.FLAGS}} "{{.DELTA}}"
+
+  show-coords:
+    desc: Parse MUMmer DELTA alignment file into tabular coordinates on stdout (defaults to -r -c -l)
+    silent: true
+    requires:
+      vars: [DELTA]
+    preconditions:
+      - sh: test -f "{{.DELTA}}"
+        msg: Delta file {{.DELTA}} not found
+    cmds:
+      - show-coords {{if eq (.SORT_REF | default "true") "true"}}-r {{end}}{{if eq (.COVERAGE | default "true") "true"}}-c {{end}}{{if eq (.LENGTHS | default "true") "true"}}-l {{end}}{{if eq (.TAB | default "") "true"}}-T {{end}}{{if eq (.NO_HEADER | default "") "true"}}-H {{end}}{{if .MIN_IDENTITY}}-I "{{.MIN_IDENTITY}}" {{end}}{{if .MIN_LENGTH}}-L "{{.MIN_LENGTH}}" {{end}}{{.FLAGS}} "{{.DELTA}}"
+
+  show-snps:
+    desc: Report SNPs and indels from MUMmer DELTA alignment file on stdout (optional UNIQUE_ONLY, NO_INDELS, TAB, NO_HEADER, LENGTHS, CONTEXT, FLAGS)
+    silent: true
+    requires:
+      vars: [DELTA]
+    preconditions:
+      - sh: test -f "{{.DELTA}}"
+        msg: Delta file {{.DELTA}} not found
+    cmds:
+      - show-snps {{if eq (.UNIQUE_ONLY | default "") "true"}}-C {{end}}{{if eq (.NO_INDELS | default "") "true"}}-I {{end}}{{if eq (.TAB | default "") "true"}}-T {{end}}{{if eq (.NO_HEADER | default "") "true"}}-H {{end}}{{if eq (.LENGTHS | default "") "true"}}-l {{end}}{{if .CONTEXT}}-x "{{.CONTEXT}}" {{end}}{{.FLAGS}} "{{.DELTA}}"

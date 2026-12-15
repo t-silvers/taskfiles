@@ -1,0 +1,84 @@
+version: '3'
+
+tasks:
+  doctor: bats --version
+
+  download:
+    desc: Download bats-core release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.14.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bats-core-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bats-core/bats-core/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:source:
+    desc: Install bats-core from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/install.sh"
+        msg: Executable install.sh not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.SOURCE}}/install.sh" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install bats-core via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bats-core
+
+  install:npm:
+    desc: Install bats globally via npm (optional VERSION)
+    cmds:
+      - npm install -g {{.FLAGS}} "bats{{if .VERSION}}@{{.VERSION}}{{end}}"
+
+  smoke:version:
+    desc: Verify bats prints a Bats version header
+    cmds:
+      - out=$(bats --version) && case "$out" in Bats*) ;; *) false ;; esac
+
+  smoke:run:
+    desc: Run a temporary Bats test file to verify execution
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  smoke:
+    desc: Run Bats version and temporary-suite self-tests
+    cmds:
+      - task: smoke:version
+      - task: smoke:run
+
+  test:
+    aliases: [default]
+    desc: Run Bats test suite
+    vars:
+      TESTS: '{{.TESTS | default "tests/"}}'
+    cmds:
+      - bats --print-output-on-failure {{if .FILTER}}-f {{.FILTER | shellQuote}} {{end}}{{if .TAGS}}--filter-tags "{{.TAGS}}" {{end}}{{if .JOBS}}-j "{{.JOBS}}" {{end}}{{if .FORMATTER}}-F "{{.FORMATTER}}" {{end}}{{.FLAGS}} {{.CLI_ARGS | default .TESTS}}
+
+  count:
+    desc: Count Bats test cases without executing them
+    silent: true
+    vars:
+      TESTS: '{{.TESTS | default "tests/"}}'
+    cmds:
+      - bats --count {{if .FILTER}}-f {{.FILTER | shellQuote}} {{end}}{{if .TAGS}}--filter-tags "{{.TAGS}}" {{end}}{{.FLAGS}} {{.CLI_ARGS | default .TESTS}}
+
+  failed:
+    desc: Re-run failed or missed Bats tests from the last completed run
+    vars:
+      TESTS: '{{.TESTS | default "tests/"}}'
+    cmds:
+      - bats --print-output-on-failure --filter-status failed {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{.FLAGS}} {{.CLI_ARGS | default .TESTS}}
+
+  trace:
+    desc: Run Bats test suite with command tracing and timing
+    vars:
+      TESTS: '{{.TESTS | default "tests/"}}'
+    cmds:
+      - bats --print-output-on-failure --trace --timing {{if .FILTER}}-f {{.FILTER | shellQuote}} {{end}}{{if .TAGS}}--filter-tags "{{.TAGS}}" {{end}}{{.FLAGS}} {{.CLI_ARGS | default .TESTS}}

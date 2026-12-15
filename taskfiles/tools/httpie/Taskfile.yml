@@ -1,0 +1,102 @@
+version: '3'
+
+tasks:
+  doctor: http --version && https --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install httpie from PyPI via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: httpie{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating httpie venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install httpie via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} httpie
+
+  install:macports:
+    desc: Install httpie via MacPorts
+    cmds:
+      - port install {{.FLAGS}} httpie
+
+  test:version:
+    desc: Verify http and https binaries on PATH print a semantic version
+    cmds:
+      - for: [http, https]
+        cmd: out=$({{.ITEM}} --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify http and https --help output lists core CLI options
+    cmds:
+      - for: [http, https]
+        cmd: out=$({{.ITEM}} --help) && case "$out" in *--check-status*--download*--offline*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline HTTPie request-construction smoke test without network traffic
+    cmds:
+      - out=$(http --offline --ignore-stdin https://example.invalid/ping hello=world) && case "$out" in *"POST /ping"*"hello"*"world"*) ;; *) false ;; esac
+
+  test:
+    desc: Run HTTPie version, help, and offline request smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  get:
+    desc: Send an HTTP GET request to URL via HTTPie (pass headers or query items after --)
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - http {{.FLAGS}} GET "{{.URL}}" {{.CLI_ARGS}}
+
+  post:
+    desc: Send an HTTP POST request to URL via HTTPie (set FORM=true for form encoding; pass items after --)
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - http {{if eq (.FORM | default "") "true"}}--form {{end}}{{if .RAW}}--raw {{.RAW | default "" | shellQuote}} {{end}}{{.FLAGS}} POST "{{.URL}}" {{.CLI_ARGS}}
+
+  download:
+    desc: Download URL via HTTPie (optional OUTPUT, CONTINUE=true, FOLLOW=true)
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - http --download {{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if eq (.CONTINUE | default "") "true"}}--continue {{end}}{{if eq (.FOLLOW | default "") "true"}}--follow {{end}}{{.FLAGS}} GET "{{.URL}}" {{.CLI_ARGS}}
+
+  check-status:
+    desc: Fetch response headers for URL and fail on HTTP 3xx, 4xx, or 5xx responses
+    silent: true
+    vars:
+      TIMEOUT: '{{.TIMEOUT | default "2.5"}}'
+    requires:
+      vars: [URL]
+    cmds:
+      - http --check-status --headers --ignore-stdin --timeout="{{.TIMEOUT}}" {{.FLAGS}} -- "{{.URL}}"
+
+  offline:
+    desc: Render an HTTPie request for URL locally without sending it over the network
+    silent: true
+    requires:
+      vars: [URL]
+    cmds:
+      - http --offline --ignore-stdin {{.FLAGS}} {{if .METHOD}}{{.METHOD}} {{end}}"{{.URL}}" {{.CLI_ARGS}}

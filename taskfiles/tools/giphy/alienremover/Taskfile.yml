@@ -1,0 +1,85 @@
+version: '3'
+
+tasks:
+  doctor: command -v AlienRemover
+
+  download:
+    desc: Download AlienRemover source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "AlienRemover-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FAlienRemover/repository/archive.tar.gz
+
+  install:build:
+    desc: Compile AlienRemover JAR (with LHBF) and POSIX wrapper from SOURCE into new PREFIX (requires JDK >= 13)
+    vars:
+      JAR: '{{.JAR | default "jar"}}'
+      JAVAC: '{{.JAVAC | default "javac"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.JAR}}"
+        msg: Java archive tool {{.JAR}} not found
+      - sh: test -f "{{.SOURCE}}/src/AlienRemover.java" && test -f "{{.SOURCE}}/src/LHBF.java"
+        msg: AlienRemover sources (src/AlienRemover.java and src/LHBF.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" JAR="{{.JAR}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" "{{.TASKFILE_DIR}}/../install-jar.sh" AlienRemover "{{.SOURCE}}" "{{.PREFIX}}" src/LHBF.java src/AlienRemover.java
+
+  test:
+    desc: Run functional FASTQ decontamination smoke test (optional PREFIX/BIN_DIR or PATH)
+    vars:
+      BIN_PREFIX: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/{{else if .PREFIX}}{{.PREFIX | clean}}/bin/{{end}}'
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh" "{{.BIN_PREFIX}}AlienRemover"'
+
+  index:
+    desc: Build a reusable AlienRemover Bloom filter (.kmr/.kmz) from alien FASTA ALIENS to OUTPUT basename
+    requires:
+      vars: [ALIENS, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.ALIENS}}"
+        msg: Alien FASTA {{.ALIENS}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - AlienRemover -a "{{.ALIENS}}" -w -o "{{.OUTPUT}}" {{if .K}}-k "{{.K}}" {{end}}{{if .KMERS}}-n "{{.KMERS}}" {{end}}{{.FLAGS}}
+
+  filter:se:
+    desc: Remove alien reads from single-end FASTQ INPUT using ALIENS (FASTA or .kmr/.kmz) to OUTPUT basename
+    requires:
+      vars: [ALIENS, INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.ALIENS}}"
+        msg: Alien reference {{.ALIENS}} not found
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - AlienRemover -a "{{.ALIENS}}" -i "{{.INPUT}}" -o "{{.OUTPUT}}" {{if .K}}-k "{{.K}}" {{end}}{{if .CUTOFF}}-c "{{.CUTOFF}}" {{end}}{{.FLAGS}}
+
+  filter:pe:
+    desc: Remove alien reads from paired-end FASTQ R1 and R2 using ALIENS (FASTA or .kmr/.kmz) to OUTPUT basename
+    requires:
+      vars: [ALIENS, OUTPUT, R1, R2]
+    preconditions:
+      - sh: test -f "{{.ALIENS}}"
+        msg: Alien reference {{.ALIENS}} not found
+      - sh: test -f "{{.R1}}"
+        msg: Input R1 FASTQ {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Input R2 FASTQ {{.R2}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - AlienRemover -a "{{.ALIENS}}" -1 "{{.R1}}" -2 "{{.R2}}" -o "{{.OUTPUT}}" {{if .K}}-k "{{.K}}" {{end}}{{if .CUTOFF}}-c "{{.CUTOFF}}" {{end}}{{.FLAGS}}

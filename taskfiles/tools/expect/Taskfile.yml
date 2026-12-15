@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: expect -v
+
+  install:homebrew:
+    desc: Install Expect (with autoexpect and unbuffer) via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} expect
+
+  install:conda:
+    desc: Install conda-forge expect into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"expect{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify expect -v reports a version string on PATH
+    cmds:
+      - out=$(expect -v) && case "$out" in "expect version "*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run non-secret Expect interactive dialogue smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Expect version and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  run:
+    desc: Execute an Expect script FILE with optional ARGS
+    interactive: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Expect script {{.FILE}} not found
+    cmds:
+      - expect {{.FLAGS}} -f "{{.FILE}}" -- {{.ARGS}}
+
+  record:
+    desc: Record an interactive CMD session into a new Expect script OUTPUT via autoexpect
+    interactive: true
+    requires:
+      vars: [CMD, OUTPUT]
+    preconditions:
+      - sh: command -v autoexpect
+        msg: autoexpect not found (install full expect package via Homebrew or conda-forge)
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: test ! -e "{{.OUTPUT}}" && test ! -L "{{.OUTPUT}}"
+        msg: Output script {{.OUTPUT}} already exists
+    cmds:
+      - autoexpect -f "{{.OUTPUT}}" {{.FLAGS}} {{.CMD}}
+
+  unbuffer:
+    desc: Run CMD attached to a PTY via unbuffer to prevent output buffering
+    requires:
+      vars: [CMD]
+    preconditions:
+      - sh: command -v unbuffer
+        msg: unbuffer not found (install full expect package via Homebrew or conda-forge)
+    cmds:
+      - unbuffer {{.FLAGS}} {{.CMD}}

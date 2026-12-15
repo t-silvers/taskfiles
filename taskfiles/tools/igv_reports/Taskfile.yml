@@ -1,0 +1,82 @@
+version: '3'
+
+tasks:
+  doctor: create_report --help && create_datauri --help
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install igv-reports via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}igv-reports{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating igv-reports venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: igv-reports pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:conda:
+    desc: Install Bioconda igv-reports into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"igv-reports{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify create_report and create_datauri on PATH print CLI usage
+    cmds:
+      - out=$(create_report --help) && case "$out" in *--fasta*--output* | *--output*--fasta*) ;; *) false ;; esac
+      - out=$(create_datauri --help) && case "$out" in *--region*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline igv-reports HTML report generation and data URI smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run igv-reports CLI help and offline HTML report smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  create:
+    desc: Generate a self-contained IGV HTML report from SITES and reference (FASTA, TWOBIT, or GENOME) to OUTPUT
+    requires:
+      vars: [OUTPUT, SITES]
+    preconditions:
+      - sh: test -f "{{.SITES}}"
+        msg: Variant or sites file {{.SITES}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if or .FASTA .TWOBIT .GENOME}}true{{else}}false{{end}}'
+        msg: Provide a reference via FASTA, TWOBIT, or GENOME
+      - sh: '{{if .FASTA}}test -f "{{.FASTA}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.FASTA | default ""}} not found
+      - sh: '{{if .TWOBIT}}test -f "{{.TWOBIT}}"{{else}}true{{end}}'
+        msg: Reference TwoBit {{.TWOBIT | default ""}} not found
+      - sh: '{{if .TRACK_CONFIG}}test -f "{{.TRACK_CONFIG}}"{{else}}true{{end}}'
+        msg: Track config JSON {{.TRACK_CONFIG | default ""}} not found
+    cmds:
+      - create_report "{{.SITES}}" {{if .FASTA}}--fasta "{{.FASTA}}" {{end}}{{if .TWOBIT}}--twobit "{{.TWOBIT}}" {{end}}{{if .GENOME}}--genome "{{.GENOME}}" {{end}}{{if .FLANKING}}--flanking "{{.FLANKING}}" {{end}}{{if .TITLE}}--title "{{.TITLE}}" {{end}}{{if .TRACK_CONFIG}}--track-config "{{.TRACK_CONFIG}}" {{end}}{{if .TRACKS}}--tracks {{.TRACKS}} {{end}}{{if .INFO_COLUMNS}}--info-columns {{.INFO_COLUMNS}} {{end}}{{if eq (.STANDALONE | default "") "true"}}--standalone {{end}}--output "{{.OUTPUT}}" {{.FLAGS}}
+
+  datauri:
+    desc: Convert genomic FILE (or REGION slice) to a Base64 data URI for igv.js on stdout
+    silent: true
+    requires:
+      vars: [FILE]
+    cmds:
+      - create_datauri {{if .REGION}}--region "{{.REGION}}" {{end}}{{.FLAGS}} "{{.FILE}}"

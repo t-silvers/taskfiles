@@ -1,0 +1,79 @@
+version: '3'
+
+tasks:
+  doctor: jactionlint --version
+
+  lint:
+    aliases: [default]
+    desc: Lint GitHub Actions workflows and Dependabot configs
+    cmds:
+      - jactionlint {{.FLAGS}} {{.FILES}}
+
+  fix:diff:
+    desc: Preview safe automatic jactionlint fixes as a unified diff without modifying files
+    silent: true
+    cmds:
+      - jactionlint --diff {{.FLAGS}} {{.FILES}}
+
+  fix:
+    desc: Apply safe automatic jactionlint fixes in place (pass UNSAFE=true for --fix=unsafe)
+    cmds:
+      - jactionlint {{if eq .UNSAFE "true"}}--fix=unsafe{{else}}--fix{{end}} {{.FLAGS}} {{.FILES}}
+
+  update:check:
+    desc: Check external GitHub Actions and reusable workflows for eligible updates
+    cmds:
+      - jactionlint update --check {{.FLAGS}} {{.FILES}}
+
+  update:diff:
+    desc: Preview external GitHub Actions updates as a unified diff without modifying files
+    silent: true
+    cmds:
+      - jactionlint update --diff {{.FLAGS}} {{.FILES}}
+
+  update:apply:
+    desc: Apply eligible updates to external GitHub Actions references in place
+    cmds:
+      - jactionlint update --apply {{.FLAGS}} {{.FILES}}
+
+  rules:
+    desc: List all jactionlint rule IDs with group, profile, level, and summary
+    silent: true
+    cmds:
+      - jactionlint --list-rules {{.FLAGS}}
+
+  explain:
+    desc: Print documentation for a jactionlint RULE ID
+    silent: true
+    requires:
+      vars: [RULE]
+    cmds:
+      - jactionlint --explain="{{.RULE}}"
+
+  init:
+    desc: Write a default .github/jactionlint.yaml configuration file
+    cmds:
+      - jactionlint --init-config
+
+  run:
+    desc: Run GitHub Actions workflow jobs locally in the jactionlint sandbox (optional WORKFLOW)
+    interactive: true
+    cmds:
+      - jactionlint run {{.FLAGS}}{{if .WORKFLOW}} "{{.WORKFLOW}}"{{end}}
+
+  cache:ls:
+    desc: List entries in the local jactionlint actions cache
+    silent: true
+    cmds:
+      - jactionlint cache ls {{.FLAGS}}
+
+  cache:path:
+    desc: Print the local jactionlint actions cache directory
+    silent: true
+    cmds:
+      - jactionlint cache path {{.FLAGS}}
+
+  cache:prune:
+    desc: Remove expired entries and enforce size limit on the local jactionlint actions cache
+    cmds:
+      - jactionlint cache prune {{.FLAGS}}

@@ -1,0 +1,125 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - tmutil version
+
+  test:version:
+    desc: Verify macOS tmutil version prints a tmutil version banner on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(tmutil version) && case "$out" in "tmutil version "*) ;; *) false ;; esac
+
+  test:status:
+    desc: Verify macOS tmutil status and isexcluded read-only probes succeed on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(tmutil status) && case "$out" in *Running*) ;; *) false ;; esac
+      - out=$(tmutil isexcluded /tmp) && case "$out" in *"[Included]"* | *"[Excluded]"*) ;; *) false ;; esac
+
+  test:
+    desc: Run macOS tmutil version and read-only probe verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:version
+      - task: test:status
+
+  status:
+    desc: Print current Time Machine backup session status (set XML=true for -X plist output)
+    platforms: [darwin]
+    silent: true
+    vars:
+      XML: '{{.XML | default "false"}}'
+    requires:
+      vars:
+        - name: XML
+          enum: ['true', 'false']
+    cmds:
+      - tmutil status {{if eq .XML "true"}}-X {{end}}{{.FLAGS}}
+
+  destinationinfo:
+    desc: Print configured Time Machine backup destinations (set XML=true for -X plist output)
+    platforms: [darwin]
+    silent: true
+    vars:
+      XML: '{{.XML | default "false"}}'
+    requires:
+      vars:
+        - name: XML
+          enum: ['true', 'false']
+    cmds:
+      - tmutil destinationinfo {{if eq .XML "true"}}-X {{end}}{{.FLAGS}}
+
+  listbackups:
+    desc: List completed Time Machine backups (optional MOUNT_POINT for -d, MOUNT=true for -m, TIMESTAMPS=true for -t)
+    platforms: [darwin]
+    silent: true
+    vars:
+      MOUNT: '{{.MOUNT | default "false"}}'
+      TIMESTAMPS: '{{.TIMESTAMPS | default "false"}}'
+    requires:
+      vars:
+        - name: MOUNT
+          enum: ['true', 'false']
+        - name: TIMESTAMPS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .MOUNT_POINT}}test -d "{{.MOUNT_POINT}}"{{else}}true{{end}}'
+        msg: Backup mount point {{.MOUNT_POINT | default ""}} not found
+    cmds:
+      - tmutil listbackups {{if eq .MOUNT "true"}}-m {{end}}{{if eq .TIMESTAMPS "true"}}-t {{end}}{{if .MOUNT_POINT}}-d "{{.MOUNT_POINT}}" {{end}}{{.FLAGS}}
+
+  latestbackup:
+    desc: Print the latest completed Time Machine backup (optional MOUNT_POINT for -d, MOUNT=true for -m, TIMESTAMPS=true for -t)
+    platforms: [darwin]
+    silent: true
+    vars:
+      MOUNT: '{{.MOUNT | default "false"}}'
+      TIMESTAMPS: '{{.TIMESTAMPS | default "false"}}'
+    requires:
+      vars:
+        - name: MOUNT
+          enum: ['true', 'false']
+        - name: TIMESTAMPS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .MOUNT_POINT}}test -d "{{.MOUNT_POINT}}"{{else}}true{{end}}'
+        msg: Backup mount point {{.MOUNT_POINT | default ""}} not found
+    cmds:
+      - tmutil latestbackup {{if eq .MOUNT "true"}}-m {{end}}{{if eq .TIMESTAMPS "true"}}-t {{end}}{{if .MOUNT_POINT}}-d "{{.MOUNT_POINT}}" {{end}}{{.FLAGS}}
+
+  listlocalsnapshots:
+    desc: List APFS local Time Machine snapshots on MOUNT_POINT (defaults to /; set DATES_ONLY=true for listlocalsnapshotdates)
+    platforms: [darwin]
+    silent: true
+    vars:
+      DATES_ONLY: '{{.DATES_ONLY | default "false"}}'
+    requires:
+      vars:
+        - name: DATES_ONLY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .MOUNT_POINT}}test -d "{{.MOUNT_POINT}}"{{else}}true{{end}}'
+        msg: Mount point {{.MOUNT_POINT | default ""}} not found
+    cmds:
+      - '{{if eq .DATES_ONLY "true"}}tmutil listlocalsnapshotdates {{.FLAGS}}{{if .MOUNT_POINT}} "{{.MOUNT_POINT}}"{{end}}{{else}}tmutil listlocalsnapshots {{.FLAGS}} "{{.MOUNT_POINT | default "/"}}"{{end}}'
+
+  isexcluded:
+    desc: Check whether TARGET (or paths after --) is excluded from Time Machine backups (set XML=true for -X plist output)
+    platforms: [darwin]
+    silent: true
+    vars:
+      XML: '{{.XML | default "false"}}'
+    requires:
+      vars:
+        - name: XML
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if or .TARGET .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide TARGET or one or more paths after --
+      - sh: '{{if .TARGET}}test -e "{{.TARGET}}" || test -L "{{.TARGET}}"{{else}}true{{end}}'
+        msg: Path {{.TARGET | default ""}} not found
+    cmds:
+      - tmutil isexcluded {{if eq .XML "true"}}-X {{end}}{{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

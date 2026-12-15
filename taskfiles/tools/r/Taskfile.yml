@@ -1,0 +1,153 @@
+version: '3'
+
+tasks:
+  doctor: R --version
+
+  download:
+    desc: Download official CRAN R source tarball for VERSION (default 4.6.2) to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.6.2"}}'
+      MAJOR: '{{index (splitList "." .VERSION) 0}}'
+      OUTPUT: '{{.OUTPUT | default (printf "R-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://cloud.r-project.org/src/base/R-{{.MAJOR}}/R-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, compile, and install R from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      ENABLE_SHLIB: '{{.ENABLE_SHLIB | default "true"}}'
+      MEMORY_PROFILING: '{{.MEMORY_PROFILING | default "true"}}'
+      WITH_LAPACK: '{{.WITH_LAPACK | default "false"}}'
+      RUN_TESTS: '{{.RUN_TESTS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: ENABLE_SHLIB
+          enum: ['true', 'false']
+        - name: MEMORY_PROFILING
+          enum: ['true', 'false']
+        - name: WITH_LAPACK
+          enum: ['true', 'false']
+        - name: RUN_TESTS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/configure"
+        msg: R configure script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .FC}}FC={{.FC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}WITH_BLAS="{{.WITH_BLAS}}" WITH_LAPACK="{{.WITH_LAPACK}}" ENABLE_SHLIB="{{.ENABLE_SHLIB}}" MEMORY_PROFILING="{{.MEMORY_PROFILING}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS}}" RUN_TESTS="{{.RUN_TESTS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install R via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} r
+
+  install:conda:
+    desc: Install conda-forge r-base into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"r-base{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify R and Rscript on PATH report R version banners
+    cmds:
+      - out=$(R --version) && case "$out" in *"R version "[0-9]*) ;; *) false ;; esac
+      - out=$(Rscript --version 2>&1) && case "$out" in *[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify R --help prints CLI usage and core flags on PATH
+    cmds:
+      - 'out=$(R --help) && case "$out" in *"Usage: R"*) ;; *) false ;; esac && case "$out" in *--vanilla*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run offline Rscript expression, script execution, and base stats smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run R version, help, and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Launch an interactive R session (optional VANILLA=true, FLAGS, and args after --)
+    interactive: true
+    vars:
+      VANILLA: '{{.VANILLA | default "false"}}'
+    requires:
+      vars:
+        - name: VANILLA
+          enum: ['true', 'false']
+    cmds:
+      - R {{if eq .VANILLA "true"}}--vanilla {{end}}{{.FLAGS}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  script:
+    desc: Execute R SCRIPT file via Rscript (optional VANILLA=true, FLAGS, and args after --)
+    vars:
+      VANILLA: '{{.VANILLA | default "false"}}'
+    requires:
+      vars:
+        - SCRIPT
+        - name: VANILLA
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.SCRIPT}}"
+        msg: R script {{.SCRIPT}} not found
+    cmds:
+      - Rscript {{if eq .VANILLA "true"}}--vanilla {{end}}{{.FLAGS}} -- "{{.SCRIPT}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  eval:
+    desc: Evaluate R expression EXPR via Rscript -e (optional VANILLA=false, FLAGS, and args after --)
+    silent: true
+    vars:
+      VANILLA: '{{.VANILLA | default "true"}}'
+    requires:
+      vars:
+        - EXPR
+        - name: VANILLA
+          enum: ['true', 'false']
+    cmds:
+      - Rscript {{if eq .VANILLA "true"}}--vanilla {{end}}{{.FLAGS}} -e {{.EXPR | shellQuote}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  session-info:
+    desc: Print active R version, platform, BLAS/LAPACK, and library paths
+    silent: true
+    cmds:
+      - Rscript --vanilla -e 'print(sessionInfo()); cat("\nLibrary paths:\n"); cat(paste0("  ", .libPaths()), sep = "\n")'
+
+  pkg:install:
+    desc: Install one or more CRAN R PACKAGES via Rscript (optional LIB, REPOS, N_CPUS, DEPENDENCIES)
+    vars:
+      REPOS: '{{.REPOS | default "https://cloud.r-project.org"}}'
+      DEPENDENCIES: '{{.DEPENDENCIES | default "NA"}}'
+    requires:
+      vars:
+        - PACKAGES
+        - name: DEPENDENCIES
+          enum: [NA, 'TRUE', 'FALSE']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: '{{if .LIB}}test -d "{{.LIB}}"{{else}}true{{end}}'
+        msg: R library directory {{.LIB | default ""}} not found
+    cmds:
+      - PACKAGES="{{.PACKAGES}}" LIB="{{.LIB}}" REPOS="{{.REPOS}}" N_CPUS="{{.N_CPUS}}" DEPENDENCIES="{{.DEPENDENCIES}}" "{{.TASKFILE_DIR}}/pkg-install.sh"

@@ -1,0 +1,130 @@
+version: '3'
+
+tasks:
+  doctor: gs --version
+
+  download:
+    desc: Download Artifex Ghostscript release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "10.08.1"}}'
+      TAG: '{{.TAG | default (printf "gs%s" (.VERSION | replace "." ""))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ghostscript-%s.tar.xz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/{{.TAG}}/ghostscript-{{.VERSION}}.tar.xz
+
+  install:build:
+    desc: Configure, compile, and install Ghostscript from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tarball or run ./autogen.sh)
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install Ghostscript via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} ghostscript
+
+  install:conda:
+    desc: Install conda-forge ghostscript into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ghostscript{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify gs --version reports a numeric Ghostscript version on PATH
+    cmds:
+      - out=$(gs --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional Ghostscript PDF creation, compression, and PNG rasterization smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Ghostscript verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  pdf:compress:
+    desc: Optimize and compress INPUT PDF to OUTPUT using PRESET (screen, ebook, printer, prepress, default)
+    vars:
+      PRESET: '{{.PRESET | default "ebook"}}'
+      COMPAT: '{{.COMPAT | default "1.4"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: PRESET
+          enum: [screen, ebook, printer, prepress, default]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input PDF {{.INPUT}} not found
+      - sh: test "{{.INPUT | clean}}" != "{{.OUTPUT | clean}}"
+        msg: INPUT and OUTPUT must be different files
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - gs -sDEVICE=pdfwrite -dCompatibilityLevel="{{.COMPAT}}" -dPDFSETTINGS="/{{.PRESET}}" -dNOPAUSE -dQUIET -dBATCH {{.FLAGS}} -sOutputFile="{{.OUTPUT}}" -f "{{.INPUT}}"
+
+  pdf:merge:
+    desc: Merge PDF files passed after -- into OUTPUT
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass two or more input PDF paths after --
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - gs -sDEVICE=pdfwrite -dNOPAUSE -dQUIET -dBATCH {{.FLAGS}} -sOutputFile="{{.OUTPUT}}" {{.CLI_ARGS}}
+
+  pdf:extract:
+    desc: Extract page range FIRST..LAST from INPUT PDF into OUTPUT
+    requires:
+      vars: [FIRST, INPUT, LAST, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input PDF {{.INPUT}} not found
+      - sh: test "{{.INPUT | clean}}" != "{{.OUTPUT | clean}}"
+        msg: INPUT and OUTPUT must be different files
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - gs -sDEVICE=pdfwrite -dNOPAUSE -dQUIET -dBATCH -dFirstPage="{{.FIRST}}" -dLastPage="{{.LAST}}" {{.FLAGS}} -sOutputFile="{{.OUTPUT}}" -f "{{.INPUT}}"
+
+  pdf:render:
+    desc: Rasterize INPUT PDF pages to OUTPUT image pattern via DEVICE (default png16m) at DPI (default 150)
+    vars:
+      DEVICE: '{{.DEVICE | default "png16m"}}'
+      DPI: '{{.DPI | default "150"}}'
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input PDF {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - gs -sDEVICE="{{.DEVICE}}" -r"{{.DPI}}" -dNOPAUSE -dQUIET -dBATCH {{.FLAGS}} -sOutputFile="{{.OUTPUT}}" -f "{{.INPUT}}"

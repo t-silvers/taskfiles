@@ -1,0 +1,96 @@
+version: '3'
+
+tasks:
+  doctor: fzf --version
+
+  download:
+    desc: Download junegunn/fzf prebuilt release tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.76.0"}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "fzf-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/junegunn/fzf/releases/download/v{{.VERSION}}/fzf-{{.VERSION}}-{{.PLATFORM}}.tar.gz
+
+  install:prebuilt:
+    desc: Install fzf binary from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: fzf
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/fzf'
+
+  install:homebrew:
+    desc: Install fzf via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} fzf
+
+  install:macports:
+    desc: Install fzf via MacPorts
+    cmds:
+      - port install {{.FLAGS}} fzf
+
+  install:conda:
+    desc: Install conda-forge fzf into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"fzf{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify fzf --version prints a semantic version string on PATH
+    cmds:
+      - out=$(fzf --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run non-interactive fzf --filter stdin smoke test on PATH
+    cmds:
+      - out=$(printf 'alpha\nbeta\ngamma\n' | fzf --filter=bet) && test "$out" = beta
+
+  test:
+    desc: Run fzf version and non-interactive filter smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  pick:
+    desc: Interactively filter stdin or candidate list via fzf
+    silent: true
+    cmds:
+      - fzf {{if .QUERY}}--query {{.QUERY | shellQuote}} {{end}}{{if .PROMPT}}--prompt {{.PROMPT | shellQuote}} {{end}}{{if .PREVIEW}}--preview {{.PREVIEW | shellQuote}} {{end}}{{if eq .MULTI "true"}}--multi {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  filter:
+    desc: Non-interactively fuzzy-filter stdin against QUERY via fzf --filter
+    silent: true
+    requires:
+      vars: [QUERY]
+    cmds:
+      - fzf --filter={{.QUERY | shellQuote}} {{.FLAGS}}
+
+  init:zsh:
+    desc: Emit fzf shell integration script for Zsh
+    silent: true
+    cmds:
+      - fzf --zsh
+
+  init:bash:
+    desc: Emit fzf shell integration script for Bash
+    silent: true
+    cmds:
+      - fzf --bash
+
+  init:fish:
+    desc: Emit fzf shell integration script for Fish
+    silent: true
+    cmds:
+      - fzf --fish

@@ -1,0 +1,82 @@
+version: '3'
+
+tasks:
+  doctor: biome version
+
+  ci:
+    desc: Run CI formatting, linting, and assist checks without modifying files
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome ci {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  format:
+    desc: Format tracked files in place
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome format --write {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  format:check:
+    desc: Check file formatting without modifying files
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome format {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  lint:
+    desc: Lint files without modifying them
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome lint {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  lint:fix:
+    desc: Apply safe lint fixes in place
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome lint --write {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  check:
+    desc: Check formatting, linting, and assist actions locally without modifying files
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome check {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  check:fix:
+    desc: Apply safe formatting, linting, and assist fixes in place
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - biome check --write {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  init:
+    desc: Create a default Biome configuration file in the current directory
+    cmds:
+      - biome init {{.FLAGS}}
+
+  migrate:
+    desc: Preview Biome configuration updates or tool imports (pass FLAGS=--write to apply)
+    cmds:
+      - biome migrate {{.FLAGS}}
+
+  explain:
+    desc: Print documentation for a Biome lint RULE or daemon-logs
+    silent: true
+    requires:
+      vars: [RULE]
+    cmds:
+      - biome explain "{{.RULE}}"
+
+  rage:
+    desc: Print Biome troubleshooting report for CLI, config, and daemon
+    silent: true
+    cmds:
+      - biome rage {{.FLAGS}}
+
+  clean:
+    desc: Remove Biome daemon server log files
+    cmds:
+      - biome clean

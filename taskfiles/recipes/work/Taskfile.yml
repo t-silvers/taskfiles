@@ -1,0 +1,19 @@
+version: '3'
+
+tasks:
+  start:
+    desc: Read-only session orientation showing Git status, active tool versions, and stray dev processes
+    cmds:
+      - task: :ref:git:status
+        if: git rev-parse --is-inside-work-tree
+      - task: :ref:mise:ls
+        if: command -v mise
+        vars:
+          FLAGS: --current
+      - task: :ref:processes:status:dev
+
+  end:
+    desc: Session wrap-up gate verifying a clean Git working tree and zero stray dev processes
+    cmds:
+      - task: :ref:git:status:clean
+      - task: :ref:processes:check:dev

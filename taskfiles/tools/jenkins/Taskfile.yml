@@ -1,0 +1,183 @@
+version: '3'
+
+tasks:
+  doctor: bin=$(command -v jenkins-lts || command -v jenkins) && "$bin" --version
+
+  download:war:
+    desc: Download Jenkins WAR archive for CHANNEL and VERSION to OUTPUT (defaults to LTS 2.580.3)
+    vars:
+      CHANNEL: '{{.CHANNEL | default "stable"}}'
+      VERSION: '{{if .VERSION}}{{.VERSION}}{{else if eq .CHANNEL "weekly"}}2.594{{else}}2.580.3{{end}}'
+      PATH_SEGMENT: '{{if eq .CHANNEL "weekly"}}war{{else}}war-stable{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "jenkins-%s.war" .VERSION)}}'
+    requires:
+      vars:
+        - name: CHANNEL
+          enum: [stable, weekly]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://get.jenkins.io/{{.PATH_SEGMENT}}/{{.VERSION}}/jenkins.war
+
+  install:prebuilt:
+    desc: Install downloaded Jenkins WAR file SOURCE and POSIX wrapper into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: Jenkins WAR file {{.SOURCE}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install Jenkins via Homebrew (FORMULA defaults to jenkins-lts; also supports jenkins)
+    summary: |
+      Installs the Jenkins Homebrew formula (default: jenkins-lts, which bundles
+      OpenJDK 21 and installs jenkins-lts and jenkins-lts-cli). Installing does
+      not start a background service; use service:start or foreground run
+      explicitly after choosing JENKINS_HOME and port settings.
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install {{.FORMULA}}
+    cmds:
+      - brew install {{.FLAGS}} "{{.FORMULA}}"
+
+  upgrade:homebrew:
+    desc: Upgrade Jenkins via Homebrew (FORMULA defaults to jenkins-lts; also supports jenkins)
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to upgrade {{.FORMULA}}
+    cmds:
+      - brew upgrade {{.FLAGS}} "{{.FORMULA}}"
+
+  test:version:
+    desc: Verify jenkins-lts or jenkins on PATH reports a Jenkins version string
+    cmds:
+      - bin=$(command -v jenkins-lts || command -v jenkins) && out=$("$bin" --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify jenkins-lts or jenkins on PATH prints Winstone/Jetty usage help
+    cmds:
+      - bin=$(command -v jenkins-lts || command -v jenkins) && out=$("$bin" --help 2>&1) && case "$out" in *--httpPort*) ;; *) false ;; esac
+
+  test:
+    desc: Run Jenkins CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  service:start:
+    desc: Start Jenkins as a persistent Homebrew background service (FORMULA defaults to jenkins-lts)
+    summary: |
+      Starts the Homebrew launchd/systemd service for FORMULA and enables
+      automatic startup at login (default HTTP bind: 127.0.0.1:8080). For a
+      temporary non-persistent local trial, prefer the foreground `run` task.
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to manage the {{.FORMULA}} service
+    cmds:
+      - brew services start {{.FLAGS}} "{{.FORMULA}}"
+
+  service:stop:
+    desc: Stop the Jenkins Homebrew background service (FORMULA defaults to jenkins-lts)
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to manage the {{.FORMULA}} service
+    cmds:
+      - brew services stop {{.FLAGS}} "{{.FORMULA}}"
+
+  service:restart:
+    desc: Restart the Jenkins Homebrew background service (FORMULA defaults to jenkins-lts)
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to manage the {{.FORMULA}} service
+    cmds:
+      - brew services restart {{.FLAGS}} "{{.FORMULA}}"
+
+  service:status:
+    desc: Show Homebrew service status for Jenkins (FORMULA defaults to jenkins-lts)
+    silent: true
+    vars:
+      FORMULA: '{{.FORMULA | default "jenkins-lts"}}'
+    requires:
+      vars:
+        - name: FORMULA
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to inspect the {{.FORMULA}} service
+    cmds:
+      - brew services info {{.FLAGS}} "{{.FORMULA}}"
+
+  run:
+    desc: Run Jenkins interactively in the foreground on HOST and PORT (optional JENKINS_HOME, BIN)
+    interactive: true
+    summary: |
+      Launches Jenkins in the foreground without registering a persistent OS
+      service, binding to 127.0.0.1:8080 by default. Pass JENKINS_HOME=<dir> to
+      keep controller state isolated from ~/.jenkins.
+    vars:
+      BIN: '{{.BIN | default "jenkins-lts"}}'
+      HOST: '{{.HOST | default "127.0.0.1"}}'
+      PORT: '{{.PORT | default "8080"}}'
+    requires:
+      vars:
+        - name: BIN
+          enum: [jenkins-lts, jenkins]
+    preconditions:
+      - sh: command -v "{{.BIN}}"
+        msg: '{{.BIN}} not found on PATH'
+    cmds:
+      - '{{if .JENKINS_HOME}}JENKINS_HOME="{{.JENKINS_HOME}}" {{end}}{{.BIN}} --httpListenAddress="{{.HOST}}" --httpPort="{{.PORT}}" {{.FLAGS}}'
+
+  cli:
+    desc: Run a Jenkins CLI subcommand after -- against URL (defaults to http://127.0.0.1:8080)
+    silent: true
+    vars:
+      CLI: '{{.CLI | default "jenkins-lts-cli"}}'
+      URL: '{{.URL | default "http://127.0.0.1:8080"}}'
+    requires:
+      vars:
+        - name: CLI
+          enum: [jenkins-lts-cli, jenkins-cli]
+    preconditions:
+      - sh: command -v "{{.CLI}}"
+        msg: '{{.CLI}} not found on PATH'
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass the Jenkins CLI subcommand after -- (e.g. -- version)
+    cmds:
+      - '{{.CLI}} -s "{{.URL}}" {{.FLAGS}} {{.CLI_ARGS}}'

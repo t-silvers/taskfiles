@@ -1,0 +1,114 @@
+version: '3'
+
+tasks:
+  doctor: rclone version
+
+  install:homebrew:
+    desc: Install rclone via Homebrew (macOS formula omits FUSE mount support)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} rclone
+
+  test:version:
+    desc: Verify rclone version reports a version string on PATH
+    cmds:
+      - out=$(rclone version) && case "$out" in "rclone v"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify rclone --help lists core transfer and listing subcommands on PATH
+    cmds:
+      - |
+        out=$(rclone --help)
+        for subcmd in check copy copyto lsd lsf mkdir sync; do
+          case "$out" in *"$subcmd"*) ;; *) false ;; esac
+        done
+
+  test:smoke:
+    desc: Run offline local-to-local rclone copy, copyto, lsf, lsd, check, and sync smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all rclone version, help, and local transfer smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  remotes:
+    desc: List configured rclone remotes
+    silent: true
+    cmds:
+      - rclone listremotes {{.FLAGS}}
+
+  lsd:
+    desc: List directories under TARGET (remote:path or local path)
+    silent: true
+    requires:
+      vars: [TARGET]
+    cmds:
+      - rclone lsd {{if eq (.RECURSIVE | default "") "true"}}--recursive {{end}}{{if .MAX_DEPTH}}--max-depth "{{.MAX_DEPTH}}" {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.TARGET | shellQuote}}
+
+  lsf:
+    desc: List files and directories under TARGET in machine-readable format
+    silent: true
+    requires:
+      vars: [TARGET]
+    cmds:
+      - rclone lsf {{if eq (.RECURSIVE | default "") "true"}}--recursive {{end}}{{if eq (.FILES_ONLY | default "") "true"}}--files-only {{end}}{{if eq (.DIRS_ONLY | default "") "true"}}--dirs-only {{end}}{{if .FORMAT}}--format "{{.FORMAT}}" {{end}}{{if .MAX_DEPTH}}--max-depth "{{.MAX_DEPTH}}" {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.TARGET | shellQuote}}
+
+  mkdir:
+    desc: Create directory TARGET (remote:path or local path) if it does not already exist
+    requires:
+      vars: [TARGET]
+    cmds:
+      - rclone mkdir {{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.TARGET | shellQuote}}
+
+  copy:
+    desc: Copy directory contents from SRC to DST (set DRY_RUN=true to preview)
+    vars:
+      DRY_RUN: '{{.DRY_RUN | default "false"}}'
+    requires:
+      vars:
+        - SRC
+        - DST
+        - name: DRY_RUN
+          enum: ['true', 'false']
+    cmds:
+      - rclone copy {{if eq .DRY_RUN "true"}}--dry-run {{end}}{{if eq (.PROGRESS | default "") "true"}}--progress {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.SRC | shellQuote}} {{.DST | shellQuote}}
+
+  copyto:
+    desc: Copy a single file from SRC to exact DST path (set DRY_RUN=true to preview)
+    vars:
+      DRY_RUN: '{{.DRY_RUN | default "false"}}'
+    requires:
+      vars:
+        - SRC
+        - DST
+        - name: DRY_RUN
+          enum: ['true', 'false']
+    cmds:
+      - rclone copyto {{if eq .DRY_RUN "true"}}--dry-run {{end}}{{if eq (.PROGRESS | default "") "true"}}--progress {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.SRC | shellQuote}} {{.DST | shellQuote}}
+
+  check:
+    desc: Compare files between SRC and DST by size and hash without modifying either side
+    requires:
+      vars: [DST, SRC]
+    cmds:
+      - rclone check {{if eq (.ONE_WAY | default "") "true"}}--one-way {{end}}{{if eq (.SIZE_ONLY | default "") "true"}}--size-only {{end}}{{if .COMBINED}}--combined "{{.COMBINED}}" {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.SRC | shellQuote}} {{.DST | shellQuote}}
+
+  sync:
+    desc: Mirror SRC into DST, deleting extraneous files in DST (defaults to DRY_RUN=true preview)
+    prompt: Sync {{.SRC}} to {{.DST}} (DRY_RUN={{.DRY_RUN}}; deletes extra files in DST when DRY_RUN=false)?
+    vars:
+      DRY_RUN: '{{.DRY_RUN | default "true"}}'
+    requires:
+      vars:
+        - SRC
+        - DST
+        - name: DRY_RUN
+          enum: ['true', 'false']
+    cmds:
+      - rclone sync {{if eq .DRY_RUN "true"}}--dry-run {{end}}{{if eq (.PROGRESS | default "") "true"}}--progress {{end}}{{if .MAX_DELETE}}--max-delete "{{.MAX_DELETE}}" {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}-- {{.SRC | shellQuote}} {{.DST | shellQuote}}

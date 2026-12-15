@@ -1,0 +1,191 @@
+version: '3'
+
+tasks:
+  doctor: kraken2 --version && kraken2-build --version && kraken2-inspect --version
+
+  download:
+    desc: Download DerrickWood/kraken2 GitHub release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.17.2"}}'
+      TAG: '{{if .TAG}}{{.TAG}}{{else if eq .VERSION "2.17.2"}}2.17.2{{else}}v{{.VERSION}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "kraken2-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/DerrickWood/kraken2/archive/refs/tags/{{.TAG}}.tar.gz
+
+  install:build:
+    desc: Compile and install Kraken 2 binaries and scripts from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v perl
+        msg: perl not found
+      - sh: test -f "{{.SOURCE}}/src/Makefile" && test -f "{{.SOURCE}}/VERSION" && test -d "{{.SOURCE}}/scripts"
+        msg: Kraken 2 source (src/Makefile, VERSION, and scripts/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}/src" -j "{{.JOBS}}" {{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .CC}}CC="{{.CC}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{.MAKE_FLAGS}} all
+      - '"{{.TASKFILE_DIR}}/install-files.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda kraken2 into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"kraken2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Kraken 2 via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} kraken2
+
+  test:version:
+    desc: Verify kraken2, kraken2-build, and kraken2-inspect report version strings on PATH
+    cmds:
+      - out=$(kraken2 --version) && case "$out" in "Kraken version "*) ;; *) false ;; esac
+      - out=$(kraken2-build --version) && case "$out" in "Kraken version "*) ;; *) false ;; esac
+      - out=$(kraken2-inspect --version) && case "$out" in "Kraken version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify kraken2, kraken2-build, and kraken2-inspect CLI help output on PATH
+    cmds:
+      - out=$(kraken2 --help 2>&1) && case "$out" in *--db*--report*) ;; *) false ;; esac
+      - out=$(kraken2-build --help 2>&1) && case "$out" in *--download-taxonomy*--build*) ;; *) false ;; esac
+      - out=$(kraken2-inspect --help 2>&1) && case "$out" in *--db*--skip-counts*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline functional Kraken 2 database build, classification, and inspect smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Kraken 2 verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  classify:
+    desc: Classify single-end (R1) or paired-end (R1, R2) reads against Kraken 2 DB
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB, R1]
+    preconditions:
+      - sh: test -f "{{.DB}}/hash.k2d" && test -f "{{.DB}}/opts.k2d" && test -f "{{.DB}}/taxo.k2d"
+        msg: Kraken 2 database files (hash.k2d, opts.k2d, taxo.k2d) not found in {{.DB}}
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: '{{if and .OUTPUT (ne .OUTPUT "-")}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .REPORT}}test -d "{{.REPORT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create report output directory {{.REPORT | default "" | clean | dir}} first
+    cmds:
+      - kraken2 --db "{{.DB}}" --threads "{{.THREADS}}" {{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if .REPORT}}--report "{{.REPORT}}" {{end}}{{if .CONFIDENCE}}--confidence "{{.CONFIDENCE}}" {{end}}{{if .MIN_BASE_QUALITY}}--minimum-base-quality "{{.MIN_BASE_QUALITY}}" {{end}}{{if .MIN_HIT_GROUPS}}--minimum-hit-groups "{{.MIN_HIT_GROUPS}}" {{end}}{{if eq (.MEMORY_MAPPING | default "") "true"}}--memory-mapping {{end}}{{if eq (.USE_NAMES | default "") "true"}}--use-names {{end}}{{if eq (.MPA_STYLE | default "") "true"}}--use-mpa-style {{end}}{{if eq (.REPORT_ZERO_COUNTS | default "") "true"}}--report-zero-counts {{end}}{{if eq (.REPORT_MINIMIZER_DATA | default "") "true"}}--report-minimizer-data {{end}}{{if .R2}}--paired {{end}}{{.FLAGS}} "{{.R1}}" {{if .R2}}"{{.R2}}"{{end}}
+
+  inspect:
+    desc: Inspect taxonomic k-mer counts and summary statistics for Kraken 2 DB on stdout
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB]
+    preconditions:
+      - sh: test -f "{{.DB}}/hash.k2d" && test -f "{{.DB}}/opts.k2d" && test -f "{{.DB}}/taxo.k2d"
+        msg: Kraken 2 database files (hash.k2d, opts.k2d, taxo.k2d) not found in {{.DB}}
+    cmds:
+      - kraken2-inspect --db "{{.DB}}" --threads "{{.THREADS}}" {{if eq (.SKIP_COUNTS | default "") "true"}}--skip-counts {{end}}{{if eq (.MPA_STYLE | default "") "true"}}--use-mpa-style {{end}}{{if eq (.REPORT_ZERO_COUNTS | default "") "true"}}--report-zero-counts {{end}}{{.FLAGS}}
+
+  db:download:
+    desc: Download a prebuilt Kraken 2 database archive from Ben Langmead AWS indexes (DB_NAME) or custom URL to OUTPUT
+    vars:
+      URL: '{{if .URL}}{{.URL}}{{else if .DB_NAME}}https://genome-idx.s3.amazonaws.com/kraken/k2_{{.DB_NAME}}.tar.gz{{end}}'
+      OUTPUT: '{{if .OUTPUT}}{{.OUTPUT}}{{else if .DB_NAME}}k2_{{.DB_NAME}}.tar.gz{{end}}'
+    preconditions:
+      - sh: '{{if .URL}}true{{else}}false{{end}}'
+        msg: Provide DB_NAME (e.g. standard_08_GB_20261022, viral_20261022) or explicit URL
+      - sh: '{{if .OUTPUT}}true{{else}}false{{end}}'
+        msg: Set OUTPUT when downloading from a custom URL without DB_NAME
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.URL}}'
+
+  db:download-taxonomy:
+    desc: Download NCBI taxonomy dumps into Kraken 2 DB directory
+    requires:
+      vars: [DB]
+    cmds:
+      - kraken2-build --download-taxonomy --db "{{.DB}}" {{if eq (.USE_FTP | default "") "true"}}--use-ftp {{end}}{{if eq (.SKIP_MAPS | default "") "true"}}--skip-maps {{end}}{{.FLAGS}}
+
+  db:download-library:
+    desc: Download an NCBI reference LIBRARY into Kraken 2 DB directory
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars:
+        - DB
+        - name: LIBRARY
+          enum:
+            - archaea
+            - bacteria
+            - plasmid
+            - viral
+            - human
+            - fungi
+            - plant
+            - protozoa
+            - nr
+            - nt
+            - UniVec
+            - UniVec_Core
+    cmds:
+      - kraken2-build --download-library "{{.LIBRARY}}" --db "{{.DB}}" --threads "{{.THREADS}}" {{if eq (.NO_MASKING | default "") "true"}}--no-masking {{end}}{{if eq (.PROTEIN | default "") "true"}}--protein {{end}}{{if eq (.USE_FTP | default "") "true"}}--use-ftp {{end}}{{.FLAGS}}
+
+  db:add-library:
+    desc: Add local FASTA sequences to Kraken 2 DB library
+    requires:
+      vars: [DB, FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: FASTA file {{.FASTA}} not found
+    cmds:
+      - kraken2-build --add-to-library "{{.FASTA}}" --db "{{.DB}}" {{if eq (.NO_MASKING | default "") "true"}}--no-masking {{end}}{{if eq (.PROTEIN | default "") "true"}}--protein {{end}}{{.FLAGS}}
+
+  db:build:
+    desc: Build Kraken 2 database hash tables in DB from downloaded taxonomy and library
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB]
+    preconditions:
+      - sh: test -d "{{.DB}}/taxonomy" && test -d "{{.DB}}/library"
+        msg: Kraken 2 DB {{.DB}} missing taxonomy/ or library/ (download taxonomy and add/download library first)
+    cmds:
+      - kraken2-build --build --db "{{.DB}}" --threads "{{.THREADS}}" {{if .KMER_LEN}}--kmer-len "{{.KMER_LEN}}" {{end}}{{if .MINIMIZER_LEN}}--minimizer-len "{{.MINIMIZER_LEN}}" {{end}}{{if .MINIMIZER_SPACES}}--minimizer-spaces "{{.MINIMIZER_SPACES}}" {{end}}{{if .MAX_DB_SIZE}}--max-db-size "{{.MAX_DB_SIZE}}" {{end}}{{if eq (.FAST_BUILD | default "") "true"}}--fast-build {{end}}{{if eq (.PROTEIN | default "") "true"}}--protein {{end}}{{.FLAGS}}
+
+  db:clean:
+    desc: Remove intermediate library and taxonomy files from a built Kraken 2 DB
+    requires:
+      vars: [DB]
+    preconditions:
+      - sh: test -f "{{.DB}}/hash.k2d" && test -f "{{.DB}}/opts.k2d" && test -f "{{.DB}}/taxo.k2d"
+        msg: Built Kraken 2 database files not found in {{.DB}}
+    cmds:
+      - kraken2-build --clean --db "{{.DB}}" {{.FLAGS}}

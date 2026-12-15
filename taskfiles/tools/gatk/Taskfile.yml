@@ -1,0 +1,128 @@
+version: '3'
+
+tasks:
+  doctor: gatk --version
+
+  download:
+    desc: Download broadinstitute/gatk release zip for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.7.0.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "gatk-%s.zip" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/broadinstitute/gatk/releases/download/{{.VERSION}}/gatk-{{.VERSION}}.zip
+
+  install:prebuilt:
+    desc: Install extracted GATK launcher and JARs from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/gatk"
+        msg: GATK launcher script not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda gatk4 into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"gatk4{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install GATK via Homebrew (brewsci/bio)
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/gatk
+
+  test:version:
+    desc: Verify gatk --version prints a GATK version banner on PATH
+    cmds:
+      - out=$(gatk --version) && case "$out" in *"The Genome Analysis Toolkit (GATK)"*) ;; *) false ;; esac
+
+  test:list:
+    desc: Verify gatk --list enumerates available GATK tools on PATH
+    cmds:
+      - out=$(gatk --list) && case "$out" in *HaplotypeCaller*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional GATK ValidateSamFile and CountReads smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all GATK version, tool listing, and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:list
+      - task: test:smoke
+
+  list:
+    desc: List all available GATK tools
+    silent: true
+    cmds:
+      - gatk --list {{.FLAGS}}
+
+  haplotypecaller:
+    desc: Call germline SNPs and indels from INPUT alignment against REF FASTA to OUTPUT VCF/GVCF
+    requires:
+      vars: [INPUT, OUTPUT, REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - gatk {{if .JAVA_OPTS}}--java-options "{{.JAVA_OPTS}}" {{end}}HaplotypeCaller -R "{{.REF}}" -I "{{.INPUT}}" -O "{{.OUTPUT}}" {{if .ERC}}-ERC "{{.ERC}}" {{end}}{{if .INTERVALS}}-L "{{.INTERVALS}}" {{end}}{{if .PLOIDY}}-ploidy "{{.PLOIDY}}" {{end}}{{.FLAGS}}
+
+  validate-sam:
+    desc: Validate structural integrity of SAM, BAM, or CRAM alignment INPUT via GATK ValidateSamFile
+    vars:
+      MODE: '{{.MODE | default "SUMMARY"}}'
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: '{{if .REF}}test -f "{{.REF}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.REF | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - gatk {{if .JAVA_OPTS}}--java-options "{{.JAVA_OPTS}}" {{end}}ValidateSamFile -I "{{.INPUT}}" --MODE "{{.MODE}}" {{if .REF}}-R "{{.REF}}" {{end}}{{if .OUTPUT}}-O "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  create-dict:
+    desc: Create a sequence dictionary (.dict) for reference FASTA REF via GATK CreateSequenceDictionary
+    requires:
+      vars: [REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - gatk {{if .JAVA_OPTS}}--java-options "{{.JAVA_OPTS}}" {{end}}CreateSequenceDictionary -R "{{.REF}}" {{if .OUTPUT}}-O "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  mark-duplicates:
+    desc: Mark duplicate reads in INPUT alignment to OUTPUT with METRICS report via GATK MarkDuplicates
+    requires:
+      vars: [INPUT, METRICS, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input alignment {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: test -d "{{.METRICS | clean | dir}}"
+        msg: Create metrics directory {{.METRICS | clean | dir}} first
+    cmds:
+      - gatk {{if .JAVA_OPTS}}--java-options "{{.JAVA_OPTS}}" {{end}}MarkDuplicates -I "{{.INPUT}}" -O "{{.OUTPUT}}" -M "{{.METRICS}}" {{.FLAGS}}

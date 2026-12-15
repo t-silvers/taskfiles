@@ -1,0 +1,100 @@
+version: '3'
+
+tasks:
+  doctor: snp-sites -V
+
+  download:
+    desc: Download sanger-pathogens/snp-sites source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.5.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "snp-sites-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/sanger-pathogens/snp-sites/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install SNP-sites (Autotools C build) from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v autoreconf
+        msg: autoreconf not found (requires autoconf, automake, libtool, and pkg-config)
+      - sh: command -v cc || command -v gcc || command -v clang
+        msg: C compiler (cc, gcc, or clang) not found
+      - sh: test -f "{{.SOURCE}}/configure.ac"
+        msg: SNP-sites configure.ac not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          AUTORECONF: 'true'
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          RUN_CHECK: '{{.RUN_CHECK}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:conda:
+    desc: Install Bioconda snp-sites into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::snp-sites{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install SNP-sites via Homebrew (brewsci/bio/snp-sites)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/snp-sites
+
+  test:version:
+    desc: Verify snp-sites -V reports a version string on PATH
+    cmds:
+      - out=$(snp-sites -V 2>&1) && case "$out" in "snp-sites "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify snp-sites -h prints CLI usage and output options on PATH
+    cmds:
+      - 'out=$(snp-sites -h 2>&1 || true) && case "$out" in *"Usage: snp-sites"*) ;; *) false ;; esac && case "$out" in *"-o STR"*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run offline SNP-sites multi-FASTA, VCF, PHYLIP, and constant-site count smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run SNP-sites version, help, and offline extraction smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  extract:
+    desc: Extract SNP sites (FORMAT=fasta|vcf|phylip) or constant-site counts (FORMAT=const) from multi-FASTA INPUT
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "fasta"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: FORMAT
+          enum: [fasta, vcf, phylip, const]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Alignment file {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - snp-sites {{if eq .FORMAT "vcf"}}-v{{else if eq .FORMAT "phylip"}}-p{{else if eq .FORMAT "const"}}-C{{else}}-m{{end}} {{if eq (.PURE | default "") "true"}}-c {{end}}{{if eq (.MONOMORPHIC | default "") "true"}}-b {{end}}{{if eq (.PSEUDO_REF | default "") "true"}}-r {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.INPUT}}"

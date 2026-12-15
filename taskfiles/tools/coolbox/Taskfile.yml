@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: coolbox version
+
+  install:conda:
+    desc: Create a new conda environment for CoolBox from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::coolbox{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install CoolBox from PyPI via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: coolbox{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating CoolBox venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  jupyter:enable-widgets:
+    desc: Enable classic Jupyter Notebook widgetsnbextension for interactive CoolBox browsers
+    preconditions:
+      - sh: command -v jupyter
+        msg: jupyter not found
+    cmds:
+      - jupyter nbextension enable --py widgetsnbextension {{.FLAGS}}
+
+  test:version:
+    desc: Verify coolbox version output on PATH
+    cmds:
+      - out=$(coolbox version) && test -n "$out"
+
+  test:doc:
+    desc: Verify coolbox show_doc resolves track documentation on PATH
+    cmds:
+      - out=$(coolbox show_doc XAxis) && test -n "$out"
+
+  test:
+    desc: Run CoolBox version and CLI documentation smoke tests
+    cmds:
+      - task: test:version
+      - task: test:doc
+
+  doc:
+    desc: Print CoolBox API documentation for track or feature ELEMENT
+    silent: true
+    requires:
+      vars: [ELEMENT]
+    cmds:
+      - coolbox show_doc "{{.ELEMENT}}"
+
+  run:
+    desc: Run a chained CoolBox CLI command passed after --
+    preconditions:
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass CoolBox CLI arguments after -- (e.g. -- add XAxis - goto chr1:1-100000 - plot out.pdf)
+    cmds:
+      - coolbox {{.CLI_ARGS}}

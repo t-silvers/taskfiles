@@ -1,0 +1,123 @@
+version: '3'
+
+tasks:
+  doctor: jrnl --version
+
+  install:homebrew:
+    desc: Install jrnl via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} jrnl
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install jrnl from PyPI via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: jrnl{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating jrnl venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:conda:
+    desc: Install jrnl from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"jrnl{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify jrnl on PATH prints a version header
+    cmds:
+      - out=$(jrnl --version) && case "$out" in *jrnl*[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify jrnl CLI help lists core options on PATH
+    cmds:
+      - out=$(jrnl --help) && case "$out" in *--config-file*) ;; *) false ;; esac && case "$out" in *--format*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated temporary-journal write, tag query, and JSON export smoke test with jrnl on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all jrnl version, help, and isolated smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  add:
+    desc: Append a non-interactive ENTRY (or text after --) to optional JOURNAL using optional CONFIG
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+      - sh: '{{if or .ENTRY .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Pass ENTRY or entry text after -- (use edit for interactive editor sessions)
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}{{if .JOURNAL}}"{{.JOURNAL}}" {{end}}{{.FLAGS}}{{if .ENTRY}} {{.ENTRY | default "" | shellQuote}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  list:
+    desc: Show the last N (default 10) journal entries (optional JOURNAL, TAG, CONTAINS, FROM, TO, SHORT=true, CONFIG)
+    silent: true
+    vars:
+      N: '{{.N | default "10"}}'
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}{{if .JOURNAL}}"{{.JOURNAL}}" {{end}}-n "{{.N}}" {{if .FROM}}-from "{{.FROM}}" {{end}}{{if .TO}}-to "{{.TO}}" {{end}}{{if .CONTAINS}}-contains {{.CONTAINS | default "" | shellQuote}} {{end}}{{if eq (.SHORT | default "") "true"}}--short {{end}}{{if .TAG}}"{{.TAG}}" {{end}}{{.FLAGS}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  tags:
+    desc: List journal tags and occurrence counts via jrnl --tags (optional JOURNAL and CONFIG)
+    silent: true
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}{{if .JOURNAL}}"{{.JOURNAL}}" {{end}}--tags {{.FLAGS}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  export:
+    desc: Export journal entries in FORMAT (default json) to stdout or OUTPUT (optional JOURNAL, N, TAG, FROM, TO, CONFIG)
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "json"}}'
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}{{if .JOURNAL}}"{{.JOURNAL}}" {{end}}{{if .N}}-n "{{.N}}" {{end}}{{if .FROM}}-from "{{.FROM}}" {{end}}{{if .TO}}-to "{{.TO}}" {{end}}{{if .TAG}}"{{.TAG}}" {{end}}--format "{{.FORMAT}}" {{if .OUTPUT}}--file "{{.OUTPUT}}" {{end}}{{.FLAGS}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  journals:
+    desc: List configured journals via jrnl --list (optional FORMAT=json|yaml and CONFIG)
+    silent: true
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}--list {{if .FORMAT}}--format "{{.FORMAT}}" {{end}}{{.FLAGS}}
+
+  edit:
+    desc: Open matching journal entries in the configured editor via jrnl --edit (optional JOURNAL, N, TAG, CONFIG)
+    interactive: true
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: jrnl config file {{.CONFIG | default ""}} not found
+    cmds:
+      - jrnl {{if .CONFIG}}--config-file "{{.CONFIG}}" {{end}}{{if .JOURNAL}}"{{.JOURNAL}}" {{end}}{{if .N}}-n "{{.N}}" {{end}}{{if .TAG}}"{{.TAG}}" {{end}}--edit {{.FLAGS}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

@@ -1,0 +1,110 @@
+version: '3'
+
+tasks:
+  doctor: ClonalFrameML -version
+
+  download:
+    desc: Download xavierdidelot/ClonalFrameML source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.20"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ClonalFrameML-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/xavierdidelot/ClonalFrameML/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install ClonalFrameML from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/src/Makefile" || test -f "{{.SOURCE}}/src/makefile"
+        msg: ClonalFrameML src/Makefile (or src/makefile) not found in {{.SOURCE}}
+      - sh: test -f "{{.SOURCE}}/src/main.cpp"
+        msg: ClonalFrameML src/main.cpp not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}/src" {{if .CC}}CC="{{.CC}}" {{else if .CXX}}CC="{{.CXX}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{.MAKE_FLAGS}} ClonalFrameML
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/src/ClonalFrameML" "{{.PREFIX}}/bin/ClonalFrameML"
+
+  install:conda:
+    desc: Install Bioconda clonalframeml into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"clonalframeml{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install ClonalFrameML via Homebrew (brewsci/bio)
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/clonalframeml
+
+  test:version:
+    desc: Verify ClonalFrameML -version prints a version header
+    cmds:
+      - out=$(ClonalFrameML -version) && case "$out" in "ClonalFrameML v"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional ClonalFrameML recombination inference smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all ClonalFrameML version and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  run:
+    desc: Run standard ClonalFrameML EM recombination inference on NEWICK and FASTA to OUTPUT prefix
+    requires:
+      vars: [FASTA, NEWICK, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.NEWICK}}"
+        msg: Newick tree file {{.NEWICK}} not found
+      - sh: test -f "{{.FASTA}}"
+        msg: Alignment file {{.FASTA}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - ClonalFrameML "{{.NEWICK}}" "{{.FASTA}}" "{{.OUTPUT}}" {{if .KAPPA}}-kappa "{{.KAPPA}}" {{end}}{{if .EMSIM}}-emsim "{{.EMSIM}}" {{end}}{{if .THREADS}}-num_threads "{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  run:per-branch:
+    desc: Run per-branch ClonalFrameML EM model (-embranch true) on NEWICK and FASTA to OUTPUT prefix
+    requires:
+      vars: [FASTA, NEWICK, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.NEWICK}}"
+        msg: Newick tree file {{.NEWICK}} not found
+      - sh: test -f "{{.FASTA}}"
+        msg: Alignment file {{.FASTA}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - ClonalFrameML "{{.NEWICK}}" "{{.FASTA}}" "{{.OUTPUT}}" -embranch true {{if .DISPERSION}}-embranch_dispersion "{{.DISPERSION}}" {{end}}{{if .KAPPA}}-kappa "{{.KAPPA}}" {{end}}{{if .THREADS}}-num_threads "{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  plot:
+    desc: Generate <PREFIX>.cfml.pdf summary plot using Rscript and cfml_results.R SCRIPT
+    requires:
+      vars: [PREFIX, SCRIPT]
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found (requires R with ape and phangorn packages)
+      - sh: test -f "{{.SCRIPT}}"
+        msg: cfml_results.R script {{.SCRIPT}} not found
+      - sh: test -f "{{.PREFIX}}.labelled_tree.newick"
+        msg: ClonalFrameML output {{.PREFIX}}.labelled_tree.newick not found
+      - sh: '{{if .CORESITES}}test -f "{{.CORESITES}}"{{else}}true{{end}}'
+        msg: Core sites file {{.CORESITES | default ""}} not found
+    cmds:
+      - Rscript "{{.SCRIPT}}" "{{.PREFIX}}" {{if .CORESITES}}"{{.CORESITES}}"{{end}}

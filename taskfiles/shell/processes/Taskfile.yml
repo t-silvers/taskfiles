@@ -1,0 +1,104 @@
+version: '3'
+
+vars:
+  PROCESSES_DEV_PATTERN: (^|/| )(pytest|uv|ruff|ty|biome|node)( |$)
+  PROCESSES_PS_COLS: pid,ppid,rss,etime,command
+
+tasks:
+  list:
+    desc: List running processes for USER (defaults to current user)
+    silent: true
+    vars:
+      USER_DEFAULT:
+        sh: '[ -n "${USER:-}" ] && printf "%s" "$USER" || id -un'
+      USER: '{{.USER | default .USER_DEFAULT}}'
+    requires:
+      vars: [USER]
+    cmds:
+      - ps -u "{{.USER}}" -o {{.PROCESSES_PS_COLS}} {{.FLAGS}}
+
+  pids:
+    desc: Print PIDs matching ERE PATTERN for USER (defaults to current user)
+    silent: true
+    vars:
+      USER_DEFAULT:
+        sh: '[ -n "${USER:-}" ] && printf "%s" "$USER" || id -un'
+      USER: '{{.USER | default .USER_DEFAULT}}'
+    requires:
+      vars: [USER, PATTERN]
+    cmds:
+      - pgrep -u "{{.USER}}" -f {{.FLAGS}} -- {{.PATTERN | shellQuote}}
+
+  status:
+    desc: List running processes for USER, optionally filtered by ERE PATTERN with overridable EMPTY_MSG
+    silent: true
+    vars:
+      USER_DEFAULT:
+        sh: '[ -n "${USER:-}" ] && printf "%s" "$USER" || id -un'
+      USER: '{{.USER | default .USER_DEFAULT}}'
+    requires:
+      vars: [USER]
+    cmds:
+      - task: list
+        if: test -z {{.PATTERN | default "" | shellQuote}}
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          USER: '{{.USER}}'
+      - task: status:match
+        if: test -n {{.PATTERN | default "" | shellQuote}}
+        vars:
+          EMPTY_MSG: '{{.EMPTY_MSG}}'
+          FAIL_ON_MATCH: '{{.FAIL_ON_MATCH | default "false"}}'
+          PATTERN: '{{.PATTERN}}'
+          USER: '{{.USER}}'
+
+  status:match:
+    internal: true
+    silent: true
+    vars:
+      PIDS:
+        sh: pgrep -u "{{.USER}}" -f -- {{.PATTERN | shellQuote}} || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }
+    requires:
+      vars: [USER, PATTERN]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/status-match.sh" "{{.PROCESSES_PS_COLS}}" "{{if .PIDS}}{{.PIDS | splitList "\n" | join ","}}{{end}}" "{{.FAIL_ON_MATCH | default "false"}}" {{.EMPTY_MSG | default "" | shellQuote}}'
+
+  status:dev:
+    desc: List running dev and test runner processes for USER
+    cmds:
+      - task: status
+        vars:
+          EMPTY_MSG: '{{.EMPTY_MSG | default "ZERO_STRAY_PROCS"}}'
+          PATTERN: '{{.PROCESSES_DEV_PATTERN}}'
+          USER: '{{.USER}}'
+
+  status:agent:
+    desc: Check stray processes for agents, hardwiring ZERO_STRAY_PROCS when none match
+    cmds:
+      - task: status
+        vars:
+          EMPTY_MSG: ZERO_STRAY_PROCS
+          PATTERN: '{{.PATTERN | default .PROCESSES_DEV_PATTERN}}'
+          USER: '{{.USER}}'
+
+  check:dev:
+    desc: Verify zero stray dev and test runner processes are running for USER (exits non-zero if any match)
+    cmds:
+      - task: status
+        vars:
+          EMPTY_MSG: ZERO_STRAY_PROCS
+          FAIL_ON_MATCH: 'true'
+          PATTERN: '{{.PATTERN | default .PROCESSES_DEV_PATTERN}}'
+          USER: '{{.USER}}'
+
+  port:
+    desc: List processes listening on TCP PORT
+    requires:
+      vars: [PORT]
+    cmds:
+      - lsof -nP -iTCP:"{{.PORT}}" -sTCP:LISTEN {{.FLAGS}}
+
+  ports:
+    desc: List all local TCP listening sockets and their processes
+    cmds:
+      - lsof -nP -iTCP -sTCP:LISTEN {{.FLAGS}}

@@ -1,0 +1,202 @@
+version: '3'
+
+tasks:
+  doctor: uv self version
+
+  version:
+    desc: Print uv version string
+    silent: true
+    cmds:
+      - uv self version {{.FLAGS}}
+
+  download:installer:
+    desc: Download Astral standalone uv install.sh script (optional VERSION; default latest) to OUTPUT
+    vars:
+      OUTPUT: '{{.OUTPUT | default "uv-install.sh"}}'
+    preconditions:
+      - sh: command -v curl
+        msg: curl not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+    status:
+      - test -f "{{.OUTPUT}}"
+    cmds:
+      - curl --proto '=https' --tlsv1.2 -fsSL {{.FLAGS}} -o "{{.OUTPUT}}" -- "https://astral.sh/uv/{{if .VERSION}}{{.VERSION}}/{{end}}install.sh" || { rc=$?; rm -f -- "{{.OUTPUT}}"; exit "$rc"; }
+
+  install:installer:
+    desc: Install uv and uvx into new PREFIX/bin using a downloaded Astral installer SCRIPT (set UNMANAGED=true to disable self-update)
+    platforms: [darwin, linux]
+    vars:
+      UNMANAGED: '{{.UNMANAGED | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SCRIPT
+        - name: UNMANAGED
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing uv
+      - sh: test -f "{{.SCRIPT}}"
+        msg: Installer script {{.SCRIPT}} not found
+      - sh: test -d "{{.PREFIX | clean | dir}}"
+        msg: Create PREFIX parent directory {{.PREFIX | clean | dir}} first
+      - sh: test ! -e "{{.PREFIX | clean}}" && test ! -L "{{.PREFIX | clean}}"
+        msg: Install prefix {{.PREFIX}} already exists
+    cmds:
+      - |
+        abs_prefix="$(CDPATH='' cd -- "{{.PREFIX | clean | dir}}" && pwd)/{{.PREFIX | clean | base}}"
+        mkdir -p -- "$abs_prefix/bin"
+        env INSTALLER_NO_MODIFY_PATH=1 UV_NO_MODIFY_PATH=1 {{if eq .UNMANAGED "true"}}UV_UNMANAGED_INSTALL="$abs_prefix/bin"{{else}}UV_INSTALL_DIR="$abs_prefix/bin"{{end}} sh -- "{{.SCRIPT}}"
+
+  install:homebrew:
+    desc: Install uv via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install uv
+    cmds:
+      - brew install {{.FLAGS}} uv
+
+  install:conda:
+    desc: Install conda-forge uv into an existing conda ENV or PREFIX (optional VERSION)
+    preconditions:
+      - sh: command -v conda
+        msg: conda not found
+      - sh: '{{if and .ENV .PREFIX}}false{{else if or .ENV .PREFIX}}true{{else}}false{{end}}'
+        msg: Set exactly one of ENV or PREFIX
+    cmds:
+      - conda install -y -c conda-forge {{if .ENV}}-n "{{.ENV}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}"uv{{if .VERSION}}={{.VERSION}}{{end}}" {{.FLAGS}}
+
+  install:cargo:
+    desc: Install uv from crates.io via cargo (optional PREFIX and VERSION)
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain) not found
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing uv
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install --locked {{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} uv
+
+  self:update:
+    desc: Update a standalone uv installation without modifying shell profiles (optional VERSION)
+    env:
+      UV_NO_MODIFY_PATH: '1'
+    cmds:
+      - uv self update {{if .VERSION}}"{{.VERSION}}" {{end}}{{.FLAGS}}
+
+  test:version:
+    desc: Verify uv --version prints a uv version banner on PATH
+    cmds:
+      - out=$(uv --version) && case "$out" in "uv "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify uv --help and uvx --help print core commands on PATH
+    cmds:
+      - out=$(uv --help) && case "$out" in *venv*) ;; *) false ;; esac && case "$out" in *pip*) ;; *) false ;; esac && case "$out" in *tool*) ;; *) false ;; esac && case "$out" in *cache*) ;; *) false ;; esac
+      - out=$(uvx --help) && case "$out" in *--from*) ;; *) false ;; esac && case "$out" in *--with*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline uv directory-query and isolated venv creation smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run uv version, help, and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Run a command in the uv project environment
+    cmds:
+      - uv run {{.CLI_ARGS}}
+
+  sync:
+    desc: Synchronize project environment dependencies with uv.lock
+    cmds:
+      - uv sync {{.FLAGS}}
+
+  lock:
+    desc: Resolve and update the project uv.lock file
+    cmds:
+      - uv lock {{.FLAGS}}
+
+  venv:
+    desc: Create a new isolated Python virtual environment at PREFIX via uv
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -d "{{.PREFIX | clean | dir}}"
+        msg: Create PREFIX parent directory {{.PREFIX | clean | dir}} first
+      - sh: test ! -e "{{.PREFIX | clean}}" && test ! -L "{{.PREFIX | clean}}"
+        msg: Refusing existing path {{.PREFIX}}
+    cmds:
+      - uv venv --no-project {{if .PYTHON}}--python "{{.PYTHON}}" {{end}}{{.FLAGS}} -- "{{.PREFIX}}"
+
+  pip:install:
+    desc: Install Python PACKAGES into target PYTHON environment via uv pip
+    requires:
+      vars: [PACKAGES, PYTHON]
+    cmds:
+      - uv pip install --python "{{.PYTHON}}" {{.FLAGS}} {{.PACKAGES}}
+
+  tool:run:
+    desc: Run a command provided by an ephemeral Python package via uv tool run (uvx)
+    cmds:
+      - uv tool run {{.FLAGS}} {{.CLI_ARGS}}
+
+  tool:install:
+    desc: Install a Python CLI PACKAGE globally in an isolated uv tool environment
+    requires:
+      vars: [PACKAGE]
+    cmds:
+      - uv tool install {{.FLAGS}} "{{.PACKAGE}}"
+
+  tool:list:
+    desc: List installed uv tools
+    silent: true
+    cmds:
+      - uv tool list {{.FLAGS}}
+
+  tool:dir:
+    desc: Print the uv tools directory
+    silent: true
+    cmds:
+      - uv tool dir
+
+  python:list:
+    desc: List available and installed Python interpreters known to uv
+    silent: true
+    cmds:
+      - uv python list {{.FLAGS}}
+
+  python:dir:
+    desc: Print the uv managed Python installations directory
+    silent: true
+    cmds:
+      - uv python dir
+
+  cache:dir:
+    desc: Print the uv cache directory
+    silent: true
+    cmds:
+      - uv cache dir
+
+  cache:size:
+    desc: Print the total size of the uv cache
+    silent: true
+    cmds:
+      - uv cache size {{.FLAGS}}
+
+  cache:prune:
+    desc: Prune unreachable entries from the uv cache
+    cmds:
+      - uv cache prune
+
+  cache:clean:
+    desc: Clear entries from the uv cache (optional PACKAGE to clean a single package)
+    cmds:
+      - uv cache clean {{.FLAGS}}{{if .PACKAGE}} "{{.PACKAGE}}"{{end}}

@@ -1,0 +1,193 @@
+version: '3'
+
+tasks:
+  doctor: xq --version
+
+  download:
+    desc: Download sibprogrammer/xq prebuilt release archive for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.5.1"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      EXT: '{{if hasPrefix "windows_" .TARGET}}zip{{else}}tar.gz{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "xq_%s_%s.%s" .VERSION .TARGET .EXT)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - darwin_amd64
+            - darwin_arm64
+            - linux_386
+            - linux_amd64
+            - linux_arm64
+            - linux_armv6
+            - linux_armv7
+            - windows_386
+            - windows_amd64
+            - windows_arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/sibprogrammer/xq/releases/download/v{{.VERSION}}/xq_{{.VERSION}}_{{.TARGET}}.{{.EXT}}
+
+  install:prebuilt:
+    desc: Install extracted sibprogrammer/xq binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: xq
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/xq'
+
+  install:homebrew:
+    desc: Install sibprogrammer/xq via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} xq
+
+  install:macports:
+    desc: Install sibprogrammer/xq via MacPorts
+    preconditions:
+      - sh: command -v port
+        msg: port not found
+    cmds:
+      - port install {{.FLAGS}} xq
+
+  install:conda:
+    desc: Install sibprogrammer/xq from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"xq{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:go:
+    desc: Install sibprogrammer/xq via go install (optional VERSION)
+    preconditions:
+      - sh: command -v go
+        msg: go toolchain not found
+    cmds:
+      - go install {{.FLAGS}} github.com/sibprogrammer/xq@{{if .VERSION}}v{{.VERSION}}{{else}}latest{{end}}
+
+  test:version:
+    desc: Verify sibprogrammer/xq on PATH reports an xq version banner
+    cmds:
+      - out=$(xq --version 2>&1) && case "$out" in *"xq version "* | "xq "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify xq --help lists XML/HTML XPath and CSS selector options on PATH
+    cmds:
+      - out=$(xq --help 2>&1) && case "$out" in *--xpath*) ;; *) false ;; esac && case "$out" in *--query*) ;; *) false ;; esac && case "$out" in *--html*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline sibprogrammer/xq XML formatting, XPath, HTML CSS selector, and attribute smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all xq version, help, and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  pretty:
+    desc: Format XML or HTML from FILE or stdin via xq (optional HTML=true, INDENT, TAB=true, MONOCHROME=true, IN_PLACE=true, FLAGS)
+    silent: true
+    vars:
+      HTML: '{{.HTML | default "false"}}'
+      IN_PLACE: '{{.IN_PLACE | default "false"}}'
+      MONOCHROME: '{{.MONOCHROME | default "false"}}'
+      TAB: '{{.TAB | default "false"}}'
+    requires:
+      vars:
+        - name: HTML
+          enum: ['true', 'false']
+        - name: IN_PLACE
+          enum: ['true', 'false']
+        - name: MONOCHROME
+          enum: ['true', 'false']
+        - name: TAB
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if eq .IN_PLACE "true"}}test -n "{{.FILE | default ""}}"{{else}}true{{end}}'
+        msg: IN_PLACE=true requires FILE
+    cmds:
+      - xq --no-pager {{if eq .HTML "true"}}--html {{end}}{{if .INDENT}}--indent "{{.INDENT}}" {{end}}{{if eq .TAB "true"}}--tab {{end}}{{if eq .MONOCHROME "true"}}--no-color {{end}}{{if eq .IN_PLACE "true"}}--in-place {{end}}{{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}
+
+  xpath:
+    desc: Extract XML or HTML nodes matching XPath EXPR from FILE or stdin (optional SINGLE=true, HTML=true, NODE=true, JSON=true, STRICT=true, FLAGS)
+    silent: true
+    vars:
+      HTML: '{{.HTML | default "false"}}'
+      JSON: '{{.JSON | default "false"}}'
+      NODE: '{{.NODE | default "false"}}'
+      SINGLE: '{{.SINGLE | default "false"}}'
+      STRICT: '{{.STRICT | default "false"}}'
+    requires:
+      vars:
+        - EXPR
+        - name: HTML
+          enum: ['true', 'false']
+        - name: JSON
+          enum: ['true', 'false']
+        - name: NODE
+          enum: ['true', 'false']
+        - name: SINGLE
+          enum: ['true', 'false']
+        - name: STRICT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - xq --no-pager {{if eq .HTML "true"}}--html {{end}}{{if eq .NODE "true"}}--node {{end}}{{if eq .JSON "true"}}--json {{end}}{{if eq .STRICT "true"}}--strict {{end}}{{if eq .SINGLE "true"}}-e{{else}}-x{{end}} {{.EXPR | shellQuote}} {{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}
+
+  css:
+    desc: Extract HTML or XML nodes matching CSS SELECTOR from FILE or stdin (optional ATTR, HTML defaults to true, NODE=true, JSON=true, STRICT=true, FLAGS)
+    silent: true
+    vars:
+      HTML: '{{.HTML | default "true"}}'
+      JSON: '{{.JSON | default "false"}}'
+      NODE: '{{.NODE | default "false"}}'
+      STRICT: '{{.STRICT | default "false"}}'
+    requires:
+      vars:
+        - SELECTOR
+        - name: HTML
+          enum: ['true', 'false']
+        - name: JSON
+          enum: ['true', 'false']
+        - name: NODE
+          enum: ['true', 'false']
+        - name: STRICT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - xq --no-pager {{if eq .HTML "true"}}--html {{end}}{{if eq .NODE "true"}}--node {{end}}{{if eq .JSON "true"}}--json {{end}}{{if eq .STRICT "true"}}--strict {{end}}-q {{.SELECTOR | shellQuote}} {{if .ATTR}}-a {{.ATTR | default "" | shellQuote}} {{end}}{{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}
+
+  to-json:
+    desc: Convert XML or HTML from FILE or stdin to JSON via xq -j (optional HTML=true, FLAGS)
+    silent: true
+    vars:
+      HTML: '{{.HTML | default "false"}}'
+    requires:
+      vars:
+        - name: HTML
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - xq --no-pager --json {{if eq .HTML "true"}}--html {{end}}{{.FLAGS}}{{if .FILE}} "{{.FILE}}"{{end}}

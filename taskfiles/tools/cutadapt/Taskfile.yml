@@ -1,0 +1,96 @@
+version: '3'
+
+tasks:
+  doctor: cutadapt --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install Cutadapt via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}cutadapt{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating Cutadapt venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml"{{else}}true{{end}}'
+        msg: Cutadapt pyproject.toml not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:conda:
+    desc: Install Cutadapt from Bioconda into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"cutadapt{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Cutadapt via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} cutadapt
+
+  test:version:
+    desc: Verify cutadapt on PATH reports version
+    cmds:
+      - out=$(cutadapt --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify cutadapt CLI help lists core trimming options
+    cmds:
+      - out=$(cutadapt --help) && case "$out" in *--adapter*--output*--cores*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline single-end and paired-end FASTQ adapter-trimming smoke tests
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Cutadapt version, help, and offline trimming smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  trim:se:
+    desc: Trim adapters and/or low-quality bases from single-end reads INPUT into OUTPUT
+    requires:
+      vars: [INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input reads file {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .JSON_REPORT}}test -d "{{.JSON_REPORT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create JSON report directory {{.JSON_REPORT | default "" | clean | dir}} first
+    cmds:
+      - cutadapt {{if .CORES}}-j "{{.CORES}}" {{end}}{{if .ADAPTER}}-a "{{.ADAPTER}}" {{end}}{{if .FRONT}}-g "{{.FRONT}}" {{end}}{{if .QUALITY}}-q "{{.QUALITY}}" {{end}}{{if .MIN_LENGTH}}-m "{{.MIN_LENGTH}}" {{end}}{{if .JSON_REPORT}}--json "{{.JSON_REPORT}}" {{end}}{{.FLAGS}} -o "{{.OUTPUT}}" "{{.INPUT}}"
+
+  trim:pe:
+    desc: Trim adapters and/or low-quality bases from paired-end reads R1 and R2 into OUT1 and OUT2
+    requires:
+      vars: [OUT1, OUT2, R1, R2]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Forward reads file {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Reverse reads file {{.R2}} not found
+      - sh: test -d "{{.OUT1 | clean | dir}}"
+        msg: Create R1 output directory {{.OUT1 | clean | dir}} first
+      - sh: test -d "{{.OUT2 | clean | dir}}"
+        msg: Create R2 output directory {{.OUT2 | clean | dir}} first
+      - sh: '{{if .JSON_REPORT}}test -d "{{.JSON_REPORT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create JSON report directory {{.JSON_REPORT | default "" | clean | dir}} first
+    cmds:
+      - cutadapt {{if .CORES}}-j "{{.CORES}}" {{end}}{{if .ADAPTER_R1}}-a "{{.ADAPTER_R1}}" {{end}}{{if .ADAPTER_R2}}-A "{{.ADAPTER_R2}}" {{end}}{{if .FRONT_R1}}-g "{{.FRONT_R1}}" {{end}}{{if .FRONT_R2}}-G "{{.FRONT_R2}}" {{end}}{{if .QUALITY}}-q "{{.QUALITY}}" {{end}}{{if .MIN_LENGTH}}-m "{{.MIN_LENGTH}}" {{end}}{{if .JSON_REPORT}}--json "{{.JSON_REPORT}}" {{end}}{{.FLAGS}} -o "{{.OUT1}}" -p "{{.OUT2}}" "{{.R1}}" "{{.R2}}"

@@ -1,0 +1,100 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - scutil --error 0
+
+  test:help:
+    desc: Verify macOS scutil prints usage and core read-only query flags on PATH
+    platforms: [darwin]
+    cmds:
+      - 'out=$(scutil --help 2>&1 || true) && case "$out" in *"usage: "*"scutil"*--get*--dns*--proxy*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Verify read-only scutil error decoding, proxy inspection, and localhost reachability on macOS
+    platforms: [darwin]
+    cmds:
+      - out=$(scutil --error 0) && case "$out" in *Success*) ;; *) false ;; esac
+      - out=$(scutil --proxy) && case "$out" in *"<dictionary>"*) ;; *) false ;; esac
+      - out=$(scutil -r -- localhost) && case "$out" in *Reachable*) ;; *) false ;; esac
+
+  test:
+    desc: Run macOS scutil help and read-only smoke verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  get:
+    desc: Read a macOS SystemConfiguration host PREF (ComputerName, LocalHostName, or HostName)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars:
+        - name: PREF
+          enum: [ComputerName, LocalHostName, HostName]
+    cmds:
+      - scutil --get "{{.PREF}}"
+
+  hostname:
+    desc: Print macOS LocalHostName (Bonjour/mDNS local hostname) via scutil
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - task: get
+        vars:
+          PREF: LocalHostName
+
+  computer-name:
+    desc: Print macOS user-facing ComputerName via scutil
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - task: get
+        vars:
+          PREF: ComputerName
+
+  dns:
+    desc: Display current macOS DNS resolver configuration via scutil --dns
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - scutil --dns
+
+  proxy:
+    desc: Display current macOS system proxy configuration via scutil --proxy
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - scutil --proxy
+
+  nwi:
+    desc: Display macOS network interface IPv4/IPv6 and reachability info via scutil --nwi (optional ALL=true)
+    platforms: [darwin]
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+    cmds:
+      - scutil --nwi {{if eq .ALL "true"}}-a{{end}}
+
+  reachability:
+    desc: Check macOS SystemConfiguration reachability for NODE (hostname or IP address)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [NODE]
+    cmds:
+      - scutil -r {{.FLAGS}} -- "{{.NODE}}"
+
+  vpn:list:
+    desc: List configured macOS VPN and network connection services via scutil --nc list
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - scutil --nc list

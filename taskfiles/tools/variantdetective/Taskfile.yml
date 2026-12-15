@@ -1,0 +1,175 @@
+version: '3'
+
+tasks:
+  doctor: variantdetective --version
+
+  download:
+    desc: Download OLF-Bioinformatics/VariantDetective source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.0.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "VariantDetective-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/OLF-Bioinformatics/VariantDetective/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install extracted VariantDetective SOURCE via uv (requires external callers on PATH)
+    vars:
+      NO_DEPS: '{{.NO_DEPS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: NO_DEPS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating VariantDetective venv
+      - sh: test -f "{{.SOURCE}}/setup.py"
+        msg: VariantDetective setup.py not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{if eq .NO_DEPS "true"}}--no-deps {{end}}{{.UV_FLAGS}}'
+          PACKAGES: '"{{.SOURCE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  install:pip:
+    desc: Install extracted VariantDetective SOURCE into an existing target PYTHON environment via uv pip
+    vars:
+      NO_DEPS: '{{.NO_DEPS | default "false"}}'
+    requires:
+      vars:
+        - PYTHON
+        - SOURCE
+        - name: NO_DEPS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/setup.py"
+        msg: VariantDetective setup.py not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{if eq .NO_DEPS "true"}}--no-deps {{end}}{{.UV_FLAGS}}'
+          PACKAGES: '"{{.SOURCE}}"'
+          PYTHON: '{{.PYTHON}}'
+
+  install:conda:
+    desc: Install VariantDetective from charronp/bioconda/conda-forge into an existing conda ENV or PREFIX (linux-64 only; channel carries v1.0.0)
+    platforms: [linux/amd64]
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda -c charronp
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"charronp::variantdetective{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify variantdetective --version prints a VariantDetective version string on PATH
+    cmds:
+      - out=$(variantdetective --version 2>&1) && case "$out" in *"VariantDetective v"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify variantdetective --help lists all four subcommands on PATH
+    cmds:
+      - out=$(variantdetective --help) && case "$out" in *all_variants*) ;; *) false ;; esac && case "$out" in *structural_variant*) ;; *) false ;; esac && case "$out" in *snp_indel*) ;; *) false ;; esac && case "$out" in *combine_variants*) ;; *) false ;; esac
+
+  test:deps:
+    desc: Verify VariantDetective external bioinformatics executables are available on PATH (MODE all|snp|sv|combine)
+    vars:
+      MODE: '{{.MODE | default "all"}}'
+    requires:
+      vars:
+        - name: MODE
+          enum: [all, snp, sv, combine]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-deps.sh" "{{.MODE}}"'
+
+  test:
+    desc: Run VariantDetective version, help, and runtime dependency checks
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:deps
+
+  all-variants:
+    desc: Identify both SNPs/indels and SVs against REFERENCE from assembled GENOME or SHORT1+SHORT2+LONG reads
+    vars:
+      ASSEMBLER: '{{.ASSEMBLER | default "bwa"}}'
+      DATA_TYPE_SV: '{{.DATA_TYPE_SV | default "ont"}}'
+    requires:
+      vars:
+        - REFERENCE
+        - name: ASSEMBLER
+          enum: [bwa, minimap2]
+        - name: DATA_TYPE_SV
+          enum: [ont, pacbio]
+    preconditions:
+      - sh: test -f "{{.REFERENCE}}"
+        msg: Reference FASTA {{.REFERENCE}} not found
+      - sh: '{{if .GENOME}}{{if or .SHORT1 .SHORT2 .LONG}}false{{else}}test -f "{{.GENOME}}"{{end}}{{else if and .SHORT1 .SHORT2 .LONG}}test -f "{{.SHORT1}}" && test -f "{{.SHORT2}}" && test -f "{{.LONG}}"{{else}}false{{end}}'
+        msg: Provide either an existing GENOME FASTA or all three existing FASTQ files (SHORT1, SHORT2, LONG)
+      - sh: '{{if .OUT}}test -d "{{.OUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT parent directory {{.OUT | default "" | clean | dir}} first
+    cmds:
+      - variantdetective all_variants -r "{{.REFERENCE}}" {{if .GENOME}}-g "{{.GENOME}}" {{else}}-1 "{{.SHORT1}}" -2 "{{.SHORT2}}" -l "{{.LONG}}" {{end}}--assembler "{{.ASSEMBLER}}" --data_type_sv "{{.DATA_TYPE_SV}}" {{if .OUT}}-o "{{.OUT}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .READCOV}}--readcov "{{.READCOV}}" {{end}}{{if .READLEN}}--readlen "{{.READLEN}}" {{end}}{{if .MINCOV_SNP}}--mincov_snp "{{.MINCOV_SNP}}" {{end}}{{if .MINQUAL_SNP}}--minqual_snp "{{.MINQUAL_SNP}}" {{end}}{{if .SNP_CONSENSUS}}--snp_consensus "{{.SNP_CONSENSUS}}" {{end}}{{if .MINCOV_SV}}--mincov_sv "{{.MINCOV_SV}}" {{end}}{{if .MINLEN_SV}}--minlen_sv "{{.MINLEN_SV}}" {{end}}{{if .MINQUAL_SV}}--minqual_sv "{{.MINQUAL_SV}}" {{end}}{{if .SV_CONSENSUS}}--sv_consensus "{{.SV_CONSENSUS}}" {{end}}{{if .CUSTOM_CLAIR3_MODEL}}--custom_clair3_model "{{.CUSTOM_CLAIR3_MODEL}}" {{end}}{{.FLAGS}}
+
+  snp-indel:
+    desc: Identify consensus SNPs and indels against REFERENCE from assembled GENOME or paired SHORT1+SHORT2 reads
+    vars:
+      ASSEMBLER: '{{.ASSEMBLER | default "bwa"}}'
+    requires:
+      vars:
+        - REFERENCE
+        - name: ASSEMBLER
+          enum: [bwa, minimap2]
+    preconditions:
+      - sh: test -f "{{.REFERENCE}}"
+        msg: Reference FASTA {{.REFERENCE}} not found
+      - sh: '{{if .GENOME}}{{if or .SHORT1 .SHORT2}}false{{else}}test -f "{{.GENOME}}"{{end}}{{else if and .SHORT1 .SHORT2}}test -f "{{.SHORT1}}" && test -f "{{.SHORT2}}"{{else}}false{{end}}'
+        msg: Provide either an existing GENOME FASTA or existing paired FASTQ files (SHORT1, SHORT2)
+      - sh: '{{if .OUT}}test -d "{{.OUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT parent directory {{.OUT | default "" | clean | dir}} first
+    cmds:
+      - variantdetective snp_indel -r "{{.REFERENCE}}" {{if .GENOME}}-g "{{.GENOME}}" {{else}}-1 "{{.SHORT1}}" -2 "{{.SHORT2}}" {{end}}--assembler "{{.ASSEMBLER}}" {{if .OUT}}-o "{{.OUT}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .READCOV}}--readcov "{{.READCOV}}" {{end}}{{if .READLEN}}--readlen "{{.READLEN}}" {{end}}{{if .MINCOV_SNP}}--mincov_snp "{{.MINCOV_SNP}}" {{end}}{{if .MINQUAL_SNP}}--minqual_snp "{{.MINQUAL_SNP}}" {{end}}{{if .SNP_CONSENSUS}}--snp_consensus "{{.SNP_CONSENSUS}}" {{end}}{{if .CUSTOM_CLAIR3_MODEL}}--custom_clair3_model "{{.CUSTOM_CLAIR3_MODEL}}" {{end}}{{.FLAGS}}
+
+  structural-variant:
+    desc: Identify consensus structural variants against REFERENCE from assembled GENOME or LONG reads
+    vars:
+      DATA_TYPE_SV: '{{.DATA_TYPE_SV | default "ont"}}'
+    requires:
+      vars:
+        - REFERENCE
+        - name: DATA_TYPE_SV
+          enum: [ont, pacbio]
+    preconditions:
+      - sh: test -f "{{.REFERENCE}}"
+        msg: Reference FASTA {{.REFERENCE}} not found
+      - sh: '{{if and .GENOME .LONG}}false{{else if .GENOME}}test -f "{{.GENOME}}"{{else if .LONG}}test -f "{{.LONG}}"{{else}}false{{end}}'
+        msg: Provide exactly one existing input (GENOME FASTA or LONG FASTQ)
+      - sh: '{{if .OUT}}test -d "{{.OUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT parent directory {{.OUT | default "" | clean | dir}} first
+    cmds:
+      - variantdetective structural_variant -r "{{.REFERENCE}}" {{if .GENOME}}-g "{{.GENOME}}" {{else}}-l "{{.LONG}}" {{end}}--data_type_sv "{{.DATA_TYPE_SV}}" {{if .OUT}}-o "{{.OUT}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .READCOV}}--readcov "{{.READCOV}}" {{end}}{{if .READLEN}}--readlen "{{.READLEN}}" {{end}}{{if .MINCOV_SV}}--mincov_sv "{{.MINCOV_SV}}" {{end}}{{if .MINLEN_SV}}--minlen_sv "{{.MINLEN_SV}}" {{end}}{{if .MINQUAL_SV}}--minqual_sv "{{.MINQUAL_SV}}" {{end}}{{if .SV_CONSENSUS}}--sv_consensus "{{.SV_CONSENSUS}}" {{end}}{{.FLAGS}}
+
+  combine-variants:
+    desc: Merge externally called SNP_VCF and/or SV_VCF files into consensus variant sets
+    preconditions:
+      - sh: '{{if or .SNP_VCF .SV_VCF}}true{{else}}false{{end}}'
+        msg: Set SNP_VCF (with SNP_CONSENSUS) and/or SV_VCF (with SV_CONSENSUS)
+      - sh: '{{if and .SNP_VCF (not .SNP_CONSENSUS)}}false{{else}}true{{end}}'
+        msg: Set SNP_CONSENSUS when SNP_VCF is provided
+      - sh: '{{if and .SV_VCF (not .SV_CONSENSUS)}}false{{else}}true{{end}}'
+        msg: Set SV_CONSENSUS when SV_VCF is provided
+      - sh: '{{if .OUT}}test -d "{{.OUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT parent directory {{.OUT | default "" | clean | dir}} first
+    cmds:
+      - variantdetective combine_variants {{if .SNP_VCF}}--snp_vcf {{.SNP_VCF}} --snp_consensus "{{.SNP_CONSENSUS}}" {{end}}{{if .SV_VCF}}--sv_vcf {{.SV_VCF}} --sv_consensus "{{.SV_CONSENSUS}}" {{end}}{{if .MINLEN_SV}}--minlen_sv "{{.MINLEN_SV}}" {{end}}{{if .OUT}}-o "{{.OUT}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{.FLAGS}}

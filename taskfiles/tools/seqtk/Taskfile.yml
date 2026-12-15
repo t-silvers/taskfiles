@@ -1,0 +1,98 @@
+version: '3'
+
+tasks:
+  doctor: command -v seqtk
+
+  build:
+    desc: Build and install seqtk from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/seqtk.c"
+        msg: Seqtk source (Makefile and seqtk.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}all
+      - mkdir -p "{{.PREFIX}}/bin"
+      - make -C "{{.SOURCE}}" install BINDIR="{{.PREFIX}}/bin"
+
+  test:
+    desc: Run functional FASTA smoke test using installed BIN_DIR (or PATH when omitted)
+    vars:
+      BIN: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/seqtk{{else}}seqtk{{end}}'
+    preconditions:
+      - sh: '{{if .BIN_DIR}}test -f "{{.BIN}}" && test -x "{{.BIN}}"{{else}}command -v seqtk{{end}}'
+        msg: Executable {{.BIN}} not found or not executable
+    cmds:
+      - out=$(printf '>s1\nAACG\n' | "{{.BIN}}" seq -r -) && test "$out" = "$(printf '>s1\nCGTT')"
+      - out=$(printf '>s1\nAACCGGTT\n' | "{{.BIN}}" comp -) && case "$out" in s1*8*) ;; *) false ;; esac
+
+  seq:
+    desc: Transform FASTA/FASTQ INPUT (defaults to stdin) to stdout
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk seq {{.FLAGS}} "{{.INPUT}}"
+
+  fastq-to-fasta:
+    desc: Convert FASTQ INPUT (defaults to stdin) to FASTA on stdout
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk seq -a {{.FLAGS}} "{{.INPUT}}"
+
+  sample:
+    desc: Subsample N reads or fraction from INPUT (defaults to stdin) with optional SEED
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    requires:
+      vars: [N]
+    cmds:
+      - seqtk sample {{if .SEED}}-s "{{.SEED}}" {{end}}{{.FLAGS}} "{{.INPUT}}" "{{.N}}"
+
+  subseq:
+    desc: Extract sequences from INPUT (defaults to stdin) matching REGIONS (name list or BED)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    requires:
+      vars: [REGIONS]
+    cmds:
+      - seqtk subseq {{.FLAGS}} "{{.INPUT}}" "{{.REGIONS}}"
+
+  trimfq:
+    desc: Trim low-quality or fixed-length ends from FASTQ/FASTA INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk trimfq {{.FLAGS}} "{{.INPUT}}"
+
+  fqchk:
+    desc: Print per-position base and quality summary for FASTQ INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk fqchk {{.FLAGS}} "{{.INPUT}}"
+
+  comp:
+    desc: Print base composition statistics per sequence for INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk comp {{.FLAGS}} "{{.INPUT}}"
+
+  size:
+    desc: Print sequence count and total bases for INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - seqtk size "{{.INPUT}}"

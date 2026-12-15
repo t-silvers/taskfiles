@@ -1,0 +1,136 @@
+version: '3'
+
+tasks:
+  doctor: miniprot --version
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 miniprot release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.18"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "miniprot-%s_x64-linux.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lh3/miniprot/releases/download/v{{.VERSION}}/miniprot-{{.VERSION}}_x64-linux.tar.bz2
+
+  download:source:
+    desc: Download lh3/miniprot source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.18"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "miniprot-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lh3/miniprot/releases/download/v{{.VERSION}}/miniprot-{{.VERSION}}.tar.bz2
+
+  install:prebuilt:
+    desc: Install extracted prebuilt miniprot executable (and man page if present) from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/miniprot"
+        msg: Prebuilt miniprot executable not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/miniprot" "{{.PREFIX}}/bin/miniprot"
+      - if [ -f "{{.SOURCE}}/miniprot.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/miniprot.1" "{{.PREFIX}}/share/man/man1/miniprot.1"; fi
+
+  install:build:
+    desc: Compile and install miniprot from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/main.c"
+        msg: miniprot source (Makefile and main.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{if .LIBS}}LIBS="{{.LIBS}}" {{end}}{{.MAKE_FLAGS}} all
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/miniprot" "{{.PREFIX}}/bin/miniprot"
+      - if [ -f "{{.SOURCE}}/miniprot.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/miniprot.1" "{{.PREFIX}}/share/man/man1/miniprot.1"; fi
+
+  install:conda:
+    desc: Install Bioconda miniprot into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"miniprot{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install miniprot via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} miniprot
+
+  test:version:
+    desc: Verify miniprot --version prints a version string on PATH
+    cmds:
+      - out=$(miniprot --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:usage:
+    desc: Verify miniprot prints usage on stderr and exits 1 with no arguments
+    cmds:
+      - 'rc=0; out=$(miniprot 2>&1) || rc=$?; test "$rc" -eq 1 && case "$out" in *"Usage: miniprot"*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run functional miniprot genome indexing and protein-to-genome PAF/GFF3 smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all miniprot version, usage, and alignment verification tests
+    cmds:
+      - task: test:version
+      - task: test:usage
+      - task: test:smoke
+
+  index:
+    desc: Build a miniprot genome index (.mpi) for reference TARGET to OUTPUT (optional THREADS and TRANS_TABLE)
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [OUTPUT, TARGET]
+    preconditions:
+      - sh: test -f "{{.TARGET}}"
+        msg: Reference genome FASTA {{.TARGET}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create index parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - miniprot -t "{{.THREADS}}" {{if .TRANS_TABLE}}-T "{{.TRANS_TABLE}}" {{end}}-d "{{.OUTPUT}}" {{.FLAGS}} "{{.TARGET}}"
+
+  align:
+    desc: Align protein QUERY FASTA against genome FASTA or .mpi TARGET to stdout (FORMAT paf, gff, gff-only, or gtf)
+    silent: true
+    vars:
+      AUTO_INTRON: '{{.AUTO_INTRON | default "false"}}'
+      FORMAT: '{{.FORMAT | default "paf"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars:
+        - QUERY
+        - TARGET
+        - name: AUTO_INTRON
+          enum: ['true', 'false']
+        - name: FORMAT
+          enum: [paf, gff, gff-only, gtf]
+    preconditions:
+      - sh: test -f "{{.TARGET}}"
+        msg: Reference genome FASTA or .mpi index {{.TARGET}} not found
+      - sh: test "{{.QUERY}}" = "-" || test -f "{{.QUERY}}"
+        msg: Protein query FASTA {{.QUERY}} not found
+    cmds:
+      - miniprot -t "{{.THREADS}}" {{if eq .AUTO_INTRON "true"}}-I {{end}}{{if eq .FORMAT "gff"}}--gff {{else if eq .FORMAT "gff-only"}}--gff-only {{else if eq .FORMAT "gtf"}}--gtf {{end}}{{.FLAGS}} "{{.TARGET}}" "{{.QUERY}}"

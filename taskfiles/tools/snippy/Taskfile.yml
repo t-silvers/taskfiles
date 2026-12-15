@@ -1,0 +1,98 @@
+version: '3'
+
+tasks:
+  doctor: snippy --version
+
+  install:conda:
+    desc: Create a new conda environment for Snippy from conda-forge and Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::snippy{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Snippy via Homebrew (brewsci/bio/snippy)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/snippy
+
+  check:
+    desc: Verify all Snippy and snippy-core external dependencies and minimum tool versions on PATH
+    cmds:
+      - snippy --check
+      - snippy-core --check
+
+  test:version:
+    desc: Verify snippy and snippy-core report version strings on PATH
+    cmds:
+      - out=$(snippy --version 2>&1) && case "$out" in "snippy "[0-9]*) ;; *) false ;; esac
+      - out=$(snippy-core --version 2>&1) && case "$out" in "snippy-core "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify snippy and snippy-core print core CLI options on PATH
+    cmds:
+      - out=$(snippy --help 2>&1) && case "$out" in *--outdir*) ;; *) false ;; esac && case "$out" in *--reference*) ;; *) false ;; esac && case "$out" in *--R1*) ;; *) false ;; esac
+      - out=$(snippy-core --help 2>&1 || true) && case "$out" in *--ref*) ;; *) false ;; esac && case "$out" in *--prefix*) ;; *) false ;; esac
+
+  test:check:
+    desc: Verify snippy --check and snippy-core --check report all dependencies satisfied on PATH
+    cmds:
+      - out=$(snippy --check 2>&1) && case "$out" in *"Dependences look good!"*) ;; *) false ;; esac
+      - out=$(snippy-core --check 2>&1) && case "$out" in *"Dependences look good!"*) ;; *) false ;; esac
+
+  test:
+    desc: Run Snippy version, help, and dependency checks on PATH
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:check
+
+  run:
+    desc: Call haploid variants against REF into OUTDIR from paired-end (R1/R2), single-end (SE), interleaved (PEIL), contigs (CTGS), or BAM
+    requires:
+      vars: [OUTDIR, REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference genome {{.REF}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if or .R1 .SE .PEIL .CTGS .BAM}}true{{else}}false{{end}}'
+        msg: Provide an input via R1/R2, SE, PEIL, CTGS, or BAM
+      - sh: '{{if and .R1 (not .R2)}}false{{else if and .R2 (not .R1)}}false{{else}}true{{end}}'
+        msg: Set both R1 and R2 together for paired-end reads
+      - sh: '{{if .R1}}test -f "{{.R1}}" && test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Paired-end read file(s) R1/R2 not found
+      - sh: '{{if .SE}}test -f "{{.SE}}"{{else}}true{{end}}'
+        msg: Single-end reads file {{.SE | default ""}} not found
+      - sh: '{{if .PEIL}}test -f "{{.PEIL}}"{{else}}true{{end}}'
+        msg: Interleaved reads file {{.PEIL | default ""}} not found
+      - sh: '{{if .CTGS}}test -f "{{.CTGS}}"{{else}}true{{end}}'
+        msg: Contigs file {{.CTGS | default ""}} not found
+      - sh: '{{if .BAM}}test -f "{{.BAM}}"{{else}}true{{end}}'
+        msg: BAM file {{.BAM | default ""}} not found
+      - sh: '{{if .TARGETS}}test -f "{{.TARGETS}}"{{else}}true{{end}}'
+        msg: Targets BED file {{.TARGETS | default ""}} not found
+    cmds:
+      - snippy --outdir "{{.OUTDIR}}" --ref "{{.REF}}" {{if .R1}}--R1 "{{.R1}}" --R2 "{{.R2}}" {{end}}{{if .SE}}--se "{{.SE}}" {{end}}{{if .PEIL}}--peil "{{.PEIL}}" {{end}}{{if .CTGS}}--ctgs "{{.CTGS}}" {{end}}{{if .BAM}}--bam "{{.BAM}}" {{end}}{{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .CPUS}}--cpus "{{.CPUS}}" {{end}}{{if .RAM}}--ram "{{.RAM}}" {{end}}{{if .TMP_DIR}}--tmpdir "{{.TMP_DIR}}" {{end}}{{if .MINCOV}}--mincov "{{.MINCOV}}" {{end}}{{if .MINFRAC}}--minfrac "{{.MINFRAC}}" {{end}}{{if .MINQUAL}}--minqual "{{.MINQUAL}}" {{end}}{{if .MAPQUAL}}--mapqual "{{.MAPQUAL}}" {{end}}{{if .BASEQUAL}}--basequal "{{.BASEQUAL}}" {{end}}{{if .SUBSAMPLE}}--subsample "{{.SUBSAMPLE}}" {{end}}{{if .TARGETS}}--targets "{{.TARGETS}}" {{end}}{{if eq (.FORCE | default "") "true"}}--force {{end}}{{if eq (.REPORT | default "") "true"}}--report {{end}}{{if eq (.CLEANUP | default "") "true"}}--cleanup {{end}}{{if eq (.UNMAPPED | default "") "true"}}--unmapped {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}
+
+  core:
+    desc: Build core-genome SNP alignment from multiple Snippy output folders (DIRS or after --) against REF
+    requires:
+      vars: [REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference genome {{.REF}} not found
+      - sh: '{{if or .DIRS .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Set DIRS or pass Snippy output directories after --
+      - sh: '{{if .MASK}}test -f "{{.MASK}}"{{else}}true{{end}}'
+        msg: Mask BED file {{.MASK | default ""}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - snippy-core --ref "{{.REF}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .INPREFIX}}--inprefix "{{.INPREFIX}}" {{end}}{{if .MASK}}--mask "{{.MASK}}" {{end}}{{if .MAXHAP}}--maxhap "{{.MAXHAP}}" {{end}}{{if .GAP_CHAR}}--gap-char "{{.GAP_CHAR}}" {{end}}{{if .MASK_CHAR}}--mask-char "{{.MASK_CHAR}}" {{end}}{{.FLAGS}} {{.DIRS}} {{.CLI_ARGS}}

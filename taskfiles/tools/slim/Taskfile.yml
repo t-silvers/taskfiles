@@ -1,0 +1,119 @@
+version: '3'
+
+tasks:
+  doctor: slim -version && eidos -version
+
+  configure:
+    desc: Configure SLiM/Eidos CMake build from SOURCE into new BUILD for new PREFIX
+    vars:
+      BUILD_TYPE: '{{.BUILD_TYPE | default "Release"}}'
+      GUI: '{{.GUI | default "OFF"}}'
+      PROFILE: '{{.PROFILE | default "OFF"}}'
+    requires:
+      vars:
+        - BUILD
+        - PREFIX
+        - SOURCE
+        - name: BUILD_TYPE
+          enum: [Release, Debug, RelWithDebInfo]
+        - name: GUI
+          enum: [ON, OFF]
+        - name: PROFILE
+          enum: [ON, OFF]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt"
+        msg: SLiM source CMakeLists.txt not found in {{.SOURCE}}
+      - sh: test "{{.BUILD | clean}}" != "{{.PREFIX | clean}}"
+        msg: BUILD and PREFIX must be different paths
+      - sh: test -d "{{.BUILD | clean | dir}}"
+        msg: Create BUILD parent directory {{.BUILD | clean | dir}} first
+      - sh: test ! -e "{{.BUILD | clean}}" && test ! -L "{{.BUILD | clean}}"
+        msg: Build directory {{.BUILD}} already exists
+      - sh: test "{{.PROFILE}}" != "ON" || test "{{.BUILD_TYPE}}" = "Release"
+        msg: PROFILE=ON is only supported for BUILD_TYPE=Release
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - cmake -S "{{.SOURCE}}" -B "{{.BUILD}}" -DCMAKE_BUILD_TYPE="{{.BUILD_TYPE}}" -DCMAKE_INSTALL_PREFIX="{{.PREFIX}}" -DBUILD_SLIMGUI="{{.GUI}}" -DPROFILE="{{.PROFILE}}" {{.CMAKE_FLAGS}}
+
+  compile:
+    desc: Compile configured SLiM/Eidos BUILD directory
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+    cmds:
+      - cmake --build "{{.BUILD}}" --parallel "{{.JOBS}}"
+
+  test:ctest:
+    desc: Run SLiM/Eidos CTest suite in configured BUILD directory
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+    cmds:
+      - ctest --test-dir "{{.BUILD}}" --output-on-failure --no-tests=error
+
+  install:
+    desc: Install compiled SLiM/Eidos BUILD into its configured PREFIX
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing SLiM
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+    cmds:
+      - cmake --install "{{.BUILD}}"
+
+  build:
+    desc: Configure, compile, CTest, and install SLiM/Eidos from SOURCE via BUILD directory into new PREFIX
+    requires:
+      vars: [BUILD, PREFIX, SOURCE]
+    cmds:
+      - task: configure
+        vars:
+          BUILD: '{{.BUILD}}'
+          BUILD_TYPE: '{{.BUILD_TYPE}}'
+          CMAKE_FLAGS: '{{.CMAKE_FLAGS}}'
+          GUI: '{{.GUI}}'
+          PREFIX: '{{.PREFIX}}'
+          PROFILE: '{{.PROFILE}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: compile
+        vars:
+          BUILD: '{{.BUILD}}'
+          JOBS: '{{.JOBS}}'
+      - task: test:ctest
+        vars:
+          BUILD: '{{.BUILD}}'
+      - task: install
+        vars:
+          BUILD: '{{.BUILD}}'
+
+  test:eidos:
+    desc: Run Eidos self-tests
+    cmds:
+      - eidos -testEidos
+
+  test:slim:eidos:
+    desc: Run Eidos self-tests via the SLiM binary
+    cmds:
+      - slim -testEidos
+
+  test:slim:
+    desc: Run SLiM self-tests
+    cmds:
+      - slim -testSLiM
+
+  test:
+    desc: Run all SLiM and Eidos self-tests
+    cmds:
+      - task: test:slim:eidos
+      - task: test:slim
+      - task: test:eidos

@@ -1,0 +1,86 @@
+version: '3'
+
+tasks:
+  doctor: openspec doctor
+
+  install:homebrew:
+    desc: Install OpenSpec CLI via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} openspec
+
+  install:npm:
+    desc: Install @fission-ai/openspec globally via npm (optional VERSION; requires Node.js >= 22.20.0)
+    preconditions:
+      - sh: command -v npm
+        msg: npm not found
+    cmds:
+      - npm install -g {{.FLAGS}} "@fission-ai/openspec@{{.VERSION | default "latest"}}"
+
+  test:version:
+    desc: Verify openspec --version prints a semver string on PATH
+    cmds:
+      - out=$(openspec --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify openspec --help prints core spec-driven development subcommands on PATH
+    cmds:
+      - out=$(openspec --help) && case "$out" in *validate*status* | *status*validate*) ;; *) false ;; esac
+
+  test:
+    desc: Run OpenSpec CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  validate:
+    desc: Validate OpenSpec changes and specs strictly
+    cmds:
+      - openspec validate {{if .ITEM}}"{{.ITEM}}" {{else}}--all {{end}}--strict{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  status:
+    desc: Show OpenSpec change status
+    silent: true
+    cmds:
+      - openspec status{{if .CHANGE}} --change "{{.CHANGE}}"{{end}}{{if eq (.ALL | default "") "true"}} --all{{end}}{{if .SCHEMA}} --schema "{{.SCHEMA}}"{{end}}{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  list:
+    desc: List OpenSpec changes or specs (optional SPECS=true, ARCHIVED=true, ALL=true, SORT, STORE, JSON=true)
+    silent: true
+    cmds:
+      - openspec list{{if eq (.SPECS | default "") "true"}} --specs{{end}}{{if eq (.ARCHIVED | default "") "true"}} --archived{{end}}{{if eq (.ALL | default "") "true"}} --all{{end}}{{if .SORT}} --sort "{{.SORT}}"{{end}}{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  show:
+    desc: Show details for an OpenSpec change or spec ITEM (optional TYPE, DIFF=true, STORE, JSON=true)
+    silent: true
+    requires:
+      vars: [ITEM]
+    cmds:
+      - openspec show{{if .TYPE}} --type "{{.TYPE}}"{{end}}{{if eq (.DIFF | default "") "true"}} --diff{{end}}{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}} "{{.ITEM}}"
+
+  context:
+    desc: Print the resolved OpenSpec working context (optional STORE, JSON=true)
+    silent: true
+    cmds:
+      - openspec context{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  init:
+    desc: Initialize OpenSpec in the current project or TARGET_DIR (optional TOOLS, PROFILE, SCOPE, FORCE=true)
+    interactive: true
+    cmds:
+      - openspec init{{if .TOOLS}} --tools "{{.TOOLS}}"{{end}}{{if .PROFILE}} --profile "{{.PROFILE}}"{{end}}{{if .SCOPE}} --scope "{{.SCOPE}}"{{end}}{{if eq (.FORCE | default "") "true"}} --force{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .TARGET_DIR}} "{{.TARGET_DIR}}"{{end}}
+
+  update:
+    desc: Refresh OpenSpec instruction files in the current project or TARGET_DIR (optional DRY_RUN=true, FORCE=true, JSON=true)
+    cmds:
+      - openspec update{{if eq (.DRY_RUN | default "") "true"}} --dry-run{{end}}{{if eq (.FORCE | default "") "true"}} --force{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .TARGET_DIR}} "{{.TARGET_DIR}}"{{end}}
+
+  archive:
+    desc: Archive a completed OpenSpec CHANGE and merge main specs (optional YES=true, SKIP_SPECS=true, STORE, JSON=true)
+    interactive: true
+    requires:
+      vars: [CHANGE]
+    cmds:
+      - openspec archive{{if eq (.YES | default "") "true"}} --yes{{end}}{{if eq (.SKIP_SPECS | default "") "true"}} --skip-specs{{end}}{{if .STORE}} --store "{{.STORE}}"{{end}}{{if eq (.JSON | default "") "true"}} --json{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}} "{{.CHANGE}}"

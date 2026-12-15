@@ -1,0 +1,112 @@
+version: '3'
+
+tasks:
+  doctor: platon --version
+
+  download:
+    desc: Download oschwengers/platon source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.8"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "platon-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/oschwengers/platon/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:conda:
+    desc: Install Bioconda platon and external dependencies into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"platon{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install cb-platon via uv (requires external binaries on PATH)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}cb-platon{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating Platon venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: Platon setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  db:download:
+    desc: Download mandatory Platon reference database tarball from Zenodo to OUTPUT
+    vars:
+      RECORD: '{{.RECORD | default "4066768"}}'
+      URL: '{{.URL | default (printf "https://zenodo.org/records/%s/files/db.tar.gz" .RECORD)}}'
+      OUTPUT: '{{.OUTPUT | default "platon-db.tar.gz"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.URL}}'
+
+  db:check:
+    desc: Verify extracted Platon database directory DB (or PLATON_DB) contains all required files
+    cmds:
+      - '"{{.TASKFILE_DIR}}/db-check.sh" "{{.DB}}"'
+
+  test:version:
+    desc: Verify platon --version reports a version string on PATH
+    cmds:
+      - out=$(platon --version 2>&1) && case "$out" in "platon "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify platon --help prints core plasmid classification options on PATH
+    cmds:
+      - out=$(platon --help) && case "$out" in *--db*--mode*--characterize*) ;; *) false ;; esac
+
+  test:deps:
+    desc: Verify Platon third-party bioinformatics executables are available on PATH
+    cmds:
+      - command -v pyrodigal || command -v prodigal
+      - command -v diamond
+      - command -v blastn
+      - command -v hmmsearch
+      - command -v nucmer
+      - command -v cmscan
+
+  test:
+    desc: Run all Platon version, help, and runtime dependency tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:deps
+
+  run:
+    desc: Identify and characterize plasmid contigs in draft genome FASTA
+    vars:
+      MODE: '{{.MODE | default "accuracy"}}'
+    requires:
+      vars:
+        - FASTA
+        - name: MODE
+          enum: [accuracy, sensitivity, specificity]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Input genome FASTA {{.FASTA}} not found
+      - sh: '{{if .DB}}test -f "{{.DB}}/mps.dmnd" && test -f "{{.DB}}/mps.tsv"{{else}}true{{end}}'
+        msg: Platon database files (mps.dmnd, mps.tsv) not found in {{.DB | default ""}}
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - platon {{if .DB}}--db "{{.DB}}" {{end}}{{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}--mode "{{.MODE}}" {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if eq (.CHARACTERIZE | default "") "true"}}--characterize {{end}}{{if eq (.META | default "") "true"}}--meta {{end}}{{if eq (.VERBOSE | default "") "true"}}--verbose {{end}}{{.FLAGS}} "{{.FASTA}}"

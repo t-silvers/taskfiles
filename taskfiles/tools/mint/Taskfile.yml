@@ -1,0 +1,79 @@
+version: '3'
+
+tasks:
+  doctor: mint --version
+
+  install:npm:
+    desc: Install Mintlify CLI (mint) globally via npm (optional VERSION)
+    preconditions:
+      - sh: command -v npm
+        msg: npm not found (Node.js >= 20.17 recommended)
+    cmds:
+      - npm install -g {{.FLAGS}} "mint{{if .VERSION}}@{{.VERSION}}{{end}}"
+
+  test:version:
+    desc: Verify mint --version prints a version string on PATH
+    cmds:
+      - out=$(mint --version) && test -n "$out"
+
+  test:help:
+    desc: Verify mint --help lists core CLI subcommands on PATH
+    cmds:
+      - out=$(mint --help) && case "$out" in *dev*) ;; *) false ;; esac
+
+  test:
+    desc: Run all Mintlify CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  dev:
+    desc: Start local Mintlify documentation preview server (optional DIR, PORT, NO_OPEN)
+    interactive: true
+    vars:
+      NO_OPEN: '{{.NO_OPEN | default "false"}}'
+    requires:
+      vars:
+        - name: NO_OPEN
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.DIR | default "."}}/docs.json" || test -f "{{.DIR | default "."}}/mint.json"
+        msg: Mintlify config (docs.json or mint.json) not found in {{.DIR | default "."}}
+    cmds:
+      - '{{if .DIR}}cd "{{.DIR}}" && {{end}}mint dev {{if .PORT}}--port "{{.PORT}}" {{end}}{{if eq .NO_OPEN "true"}}--no-open {{end}}{{.FLAGS}}'
+
+  validate:
+    desc: Validate Mintlify documentation configuration, pages, components, and OpenAPI specs (optional DIR)
+    preconditions:
+      - sh: test -f "{{.DIR | default "."}}/docs.json" || test -f "{{.DIR | default "."}}/mint.json"
+        msg: Mintlify config (docs.json or mint.json) not found in {{.DIR | default "."}}
+    cmds:
+      - '{{if .DIR}}cd "{{.DIR}}" && {{end}}mint validate {{.FLAGS}}'
+
+  broken-links:
+    desc: Check Mintlify documentation for broken internal, anchor, snippet, or external links (optional DIR)
+    vars:
+      CHECK_ANCHORS: '{{.CHECK_ANCHORS | default "false"}}'
+      CHECK_EXTERNAL: '{{.CHECK_EXTERNAL | default "false"}}'
+      CHECK_SNIPPETS: '{{.CHECK_SNIPPETS | default "false"}}'
+    requires:
+      vars:
+        - name: CHECK_ANCHORS
+          enum: ['true', 'false']
+        - name: CHECK_EXTERNAL
+          enum: ['true', 'false']
+        - name: CHECK_SNIPPETS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.DIR | default "."}}/docs.json" || test -f "{{.DIR | default "."}}/mint.json"
+        msg: Mintlify config (docs.json or mint.json) not found in {{.DIR | default "."}}
+    cmds:
+      - '{{if .DIR}}cd "{{.DIR}}" && {{end}}mint broken-links {{if eq .CHECK_ANCHORS "true"}}--check-anchors {{end}}{{if eq .CHECK_EXTERNAL "true"}}--check-external {{end}}{{if eq .CHECK_SNIPPETS "true"}}--check-snippets {{end}}{{.FLAGS}}'
+
+  a11y:
+    desc: Check Mintlify documentation for WCAG accessibility issues (optional DIR)
+    preconditions:
+      - sh: test -f "{{.DIR | default "."}}/docs.json" || test -f "{{.DIR | default "."}}/mint.json"
+        msg: Mintlify config (docs.json or mint.json) not found in {{.DIR | default "."}}
+    cmds:
+      - '{{if .DIR}}cd "{{.DIR}}" && {{end}}mint a11y {{.FLAGS}}'

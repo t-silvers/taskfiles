@@ -1,0 +1,76 @@
+version: '3'
+
+tasks:
+  doctor: sbatch --version
+
+  check-script:
+    desc: Check Bash syntax of Slurm script FILE locally via bash -n without contacting Slurm
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Script {{.FILE}} not found
+    cmds:
+      - bash -n -- "{{.FILE}}"
+
+  validate:
+    desc: Ask Slurm to validate FILE and estimate scheduling via sbatch --test-only without submitting
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Script {{.FILE}} not found
+    cmds:
+      - sbatch --test-only {{.FLAGS}} -- "{{.FILE}}" {{.CLI_ARGS}}
+
+  check:
+    desc: Syntax-check Slurm script FILE locally via bash -n, then validate it with sbatch --test-only
+    requires:
+      vars: [FILE]
+    cmds:
+      - task: check-script
+        vars:
+          FILE: '{{.FILE}}'
+      - task: validate
+        vars:
+          CLI_ARGS: '{{.CLI_ARGS}}'
+          FILE: '{{.FILE}}'
+          FLAGS: '{{.FLAGS}}'
+
+  submit:
+    desc: Submit reviewed FILE to Slurm via sbatch --parsable and print its job ID
+    silent: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Script {{.FILE}} not found
+    cmds:
+      - sbatch --parsable {{.FLAGS}} -- "{{.FILE}}" {{.CLI_ARGS}}
+
+  status:
+    desc: Show accounting states and exit codes for JOB_ID via sacct (optional FLAGS)
+    silent: true
+    requires:
+      vars: [JOB_ID]
+    cmds:
+      - sacct --jobs="{{.JOB_ID}}" --format=JobID,JobName,State,ExitCode --parsable2 {{.FLAGS}}
+
+  queue:
+    desc: List active Slurm jobs for the current user via squeue --me (optional FLAGS)
+    cmds:
+      - squeue --me {{.FLAGS}}
+
+  info:
+    desc: Display Slurm partition and node status via sinfo (optional FLAGS)
+    silent: true
+    cmds:
+      - sinfo {{.FLAGS}}
+
+  cancel:
+    desc: Cancel Slurm job JOB_ID via scancel (prompted; optional FLAGS)
+    prompt: Cancel Slurm job {{.JOB_ID}}?
+    requires:
+      vars: [JOB_ID]
+    cmds:
+      - scancel {{.FLAGS}} -- "{{.JOB_ID}}"

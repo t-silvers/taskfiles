@@ -1,0 +1,85 @@
+version: '3'
+
+includes:
+  catalog:
+    taskfile: ./Taskfile.yml
+    internal: true
+  local:
+    taskfile: ./Taskfile.local.yml
+    optional: true
+    flatten: true
+
+tasks:
+  default:
+    desc: List repository development tasks
+    cmds:
+      - task -t Taskfile.dev.yml --list
+
+  format:
+    desc: Format tracked files, shell scripts, Bats tests, and mise.toml
+    cmds:
+      - task: catalog:recipes:format-lint:format
+      - task: catalog:tools:shfmt:format
+        vars: { FILES: taskfiles/**/*.sh }
+      - task: catalog:tools:shfmt:format
+        vars: { FLAGS: -ln bats, FILES: tests/*.bats }
+
+  lint:
+    desc: Lint tracked files, schemas, shell scripts, Bats tests, and mise.toml
+    shopt: [globstar, nullglob]
+    cmds:
+      - task: catalog:recipes:format-lint:lint
+        vars: { TASKFILE_GLOB: '**/Taskfile*.yml' }
+      - task: catalog:tools:shellcheck:lint
+        vars: { FILES: taskfiles/**/*.sh tests/*.bats }
+      - task: catalog:tools:shfmt:lint
+        vars: { FILES: taskfiles/**/*.sh }
+      - task: catalog:tools:shfmt:lint
+        vars: { FLAGS: -ln bats, FILES: tests/*.bats }
+      - python3 -B -c 'import ast, sys; [ast.parse(open(p, "rb").read(), filename=p) for p in sys.argv[1:]]' taskfiles/**/*.py
+
+  lint:workflows:
+    desc: Lint GitHub Actions workflows locally (requires jactionlint and zizmor)
+    cmds:
+      - task: catalog:recipes:workflows:lint
+
+  links:check:
+    desc: Check curated tool URLs in links.json with lychee (optional OFFLINE=true)
+    cmds:
+      - task: catalog:links:check
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          OFFLINE: '{{.OFFLINE}}'
+
+  find:
+    desc: Search catalog tasks by substring Q
+    silent: true
+    requires:
+      vars: [Q]
+    cmds:
+      - task -t Taskfile.yml --list-all | grep -i -- {{.Q | shellQuote}}
+
+  stats:
+    desc: Print public catalog task counts by top-level namespace
+    silent: true
+    cmds:
+      - task -t Taskfile.yml --list-all --json | yq eval -r '.tasks[].name | sub(":.*", "")' - | LC_ALL=C sort | uniq -c
+
+  doctor:
+    desc: Check project setup
+    cmds:
+      - for: [bats, biome, check-jsonschema, shellcheck, shfmt, task, uv, yq]
+        task: catalog:tools:{{.ITEM}}:doctor
+      - mise --version
+      - python3 --version
+
+  test:
+    desc: Run offline Bats catalog contract and helper-script tests
+    cmds:
+      - task: catalog:tools:bats:test
+
+  check:
+    desc: Run full offline check suite
+    cmds:
+      - task: lint
+      - task: test

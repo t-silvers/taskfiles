@@ -1,0 +1,317 @@
+version: '3'
+
+includes:
+  adobe: ./adobe
+  aliendiscover: ./giphy/aliendiscover
+  alienremover: ./giphy/alienremover
+  alientrimmer: ./giphy/alientrimmer
+  amber: ./amber
+  any2fasta: ./any2fasta
+  apm: ./apm
+  apptainer: ./apptainer
+  aria2: ./aria2
+  ariba: ./ariba
+  asciinema: ./asciinema
+  bactopia: ./bactopia
+  bat: ./bat
+  bats: ./bats
+  bbtools: ./bbtools
+  bcftools: ./samtools/bcftools
+  bedtk: ./lh3/bedtk
+  bedtools: ./bedtools
+  bioawk: ./lh3/bioawk
+  biome: ./biome
+  blast: ./ncbi/blast
+  bmge: ./giphy/bmge
+  bowtie2: ./bowtie2
+  bracken: ./bracken
+  brew: ./homebrew
+  bsdtar: ./bsdtar
+  bwa: ./lh3/bwa
+  bwa-mem2: ./bwa_mem2
+  cadaver: ./cadaver
+  calibre: ./calibre
+  cd-hit: ./cd_hit
+  check-jsonschema: ./check_jsonschema
+  chezmoi: ./chezmoi
+  chromedriver: ./chromedriver
+  clonalframeml: ./clonalframeml
+  cmake: ./cmake
+  cmdstan: ./cmdstan
+  colima: ./colima
+  conda: ./conda
+  contig-info: ./giphy/contig_info
+  coolbox: ./coolbox
+  csvkit: ./csvkit
+  cue: ./cue
+  curl: ./curl
+  cutadapt: ./cutadapt
+  d4tools: ./d4tools
+  dbt: ./dbt
+  direnv: ./direnv
+  dlt: ./dlt
+  docker-desktop: ./docker_desktop
+  doppler: ./doppler
+  dotenvx: ./dotenvx
+  dsrc: ./dsrc
+  duckdb: ./duckdb
+  envmodules: ./envmodules
+  expect: ./expect
+  falco: ./falco
+  fasta2agp: ./giphy/fasta2agp
+  fasttree: ./fasttree
+  figtree: ./figtree
+  firecrawl: ./firecrawl
+  flash: ./flash
+  fqcleaner: ./giphy/fqcleaner
+  fqtools: ./fqtools
+  freebayes: ./freebayes
+  fzf: ./fzf
+  gatk: ./gatk
+  ggtree: ./ggtree
+  gh: ./github_cli
+  ghostscript: ./ghostscript
+  git: ./git
+  glab: ./glab
+  gnu-coreutils: ./gnu_coreutils
+  gnumeric: ./gnumeric
+  gubbins: ./gubbins
+  hermit: ./hermit
+  html2markdown: ./html2markdown
+  htslib: ./samtools/htslib
+  httpie: ./httpie
+  hyperfine: ./hyperfine
+  igv-reports: ./igv_reports
+  intltool: ./intltool
+  jactionlint: ./jactionlint
+  jenkins: ./jenkins
+  jq: ./jq
+  jrnl: ./jrnl
+  json-repair: ./json_repair
+  julia: ./julia
+  k3d: ./k3d
+  kerberos: ./kerberos
+  kma: ./kma
+  kmerresistance: ./kmerresistance
+  kraken2: ./kraken2
+  krakentools: ./krakentools
+  krakenuniq: ./krakenuniq
+  kronatools: ./kronatools
+  label-studio: ./label_studio
+  librsvg: ./librsvg
+  lychee: ./lychee
+  lz4: ./lz4
+  macos-installer: ./macos_installer
+  macports: ./macports
+  magicblast: ./ncbi/magicblast
+  marimo: ./marimo
+  megahit: ./megahit
+  meson: ./meson
+  micromamba: ./micromamba
+  minimap2: ./lh3/minimap2
+  miniprot: ./lh3/miniprot
+  mint: ./mint
+  mise: ./mise
+  mlst: ./mlst
+  mmseqs2: ./soedinglab/mmseqs2
+  mosdepth: ./mosdepth
+  multivcfanalyzer: ./multivcfanalyzer
+  mummer: ./mummer
+  musket: ./musket
+  namespace: ./namespace
+  navi: ./navi
+  ncbi-datasets: ./ncbi_datasets
+  ncdu: ./ncdu
+  ncurses: ./ncurses
+  nextflow: ./nextflow
+  nf-core: ./nf_core
+  nim: ./nim
+  npm: ./npm
+  ntcard: ./ntcard
+  oh-my-posh: ./oh_my_posh
+  ollama: ./ollama
+  open: ./open
+  openspec: ./openspec_cli
+  osascript: ./osascript
+  pandoc: ./pandoc
+  parnas: ./parnas
+  perl: ./perl
+  pinecone: ./pinecone_cli
+  plass: ./soedinglab/plass
+  platon: ./platon
+  prodigal: ./prodigal
+  prokka: ./prokka
+  pygenometracks: ./pygenometracks
+  pyscaffold: ./pyscaffold
+  qsv: ./qsv
+  quast: ./quast
+  r: ./r
+  raxml-ng: ./raxml_ng
+  rclone: ./rclone
+  renv: ./renv
+  resfinder: ./resfinder
+  rig: ./rig
+  rsync: ./rsync
+  ruff: ./astral/ruff
+  rust: ./rust
+  samtools: ./samtools/samtools
+  scutil: ./scutil
+  seqkit: ./seqkit
+  seqtk: ./seqtk
+  shellcheck: ./shellcheck
+  shfmt: ./shfmt
+  shovill: ./shovill
+  sickle: ./sickle
+  skani: ./skani
+  slim: ./slim
+  slurm: ./slurm
+  snakemake: ./snakemake
+  snippy: ./snippy
+  snp-sites: ./snp_sites
+  spades: ./spades
+  sra-tools: ./ncbi/sra_tools
+  srst2: ./srst2
+  ssh: ./ssh
+  sysctl: ./sysctl
+  task: ./task
+  taxpasta: ./taxpasta
+  termshot: ./termshot
+  tinytex: ./tinytex
+  tmutil: ./tmutil
+  tqdist: ./tqdist
+  tree: ./tree
+  treemmer: ./treemmer
+  ttygif: ./ttygif
+  ty: ./astral/ty
+  unzip: ./unzip
+  uv: ./astral/uv
+  variantdetective: ./variantdetective
+  vcf2parquet: ./vcf2parquet
+  vcflib: ./vcflib
+  vcftools: ./vcftools
+  veryfasttree: ./veryfasttree
+  vg: ./vg
+  vscode: ./vscode
+  wget: ./wget
+  xcode: ./xcode
+  xq: ./xq
+  yadm: ./yadm
+  yamllint: ./yamllint
+  yq: ./yq
+  zenml: ./zenml
+  zizmor: ./zizmor
+
+tasks:
+  # Validated depth-1 cross-tool contracts: tools/* may call ONLY `:ref:*`
+  # declared here (zero `::` climbing, zero cycles; targets stay leaf-only).
+
+  ref:build:autotools:
+    internal: true
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -d "{{.SOURCE}}"
+        msg: Source directory {{.SOURCE}} not found
+    cmds:
+      - task: ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}{{if .CPPFLAGS}}CPPFLAGS={{.CPPFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}{{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}{{if .JOBS}}JOBS={{.JOBS | toString | shellQuote}} {{end}}{{if .AUTORECONF}}AUTORECONF={{.AUTORECONF | toString | shellQuote}} {{end}}{{if .RUN_CHECK}}RUN_CHECK={{.RUN_CHECK | toString | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/_helpers/install-autotools.sh" "{{.SOURCE}}" "{{.PREFIX | clean}}"'
+
+  ref:checksum:md5:
+    internal: true
+    requires:
+      vars: [FILE, MD5_FILE]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/../shell/files/verify-md5.sh" "{{.FILE}}" "{{.MD5_FILE}}"{{if .ENTRY}} "{{.ENTRY}}"{{end}}'
+
+  ref:conda:create:
+    internal: true
+    requires:
+      vars: [PACKAGES]
+    preconditions:
+      - sh: command -v conda
+        msg: conda not found
+      - sh: '{{if and .ENV .PREFIX}}false{{else if or .ENV .PREFIX}}true{{else}}false{{end}}'
+        msg: Set exactly one of ENV or PREFIX
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - conda create -y {{if .ENV}}-n "{{.ENV}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.CHANNELS}} {{.PACKAGES}} {{.FLAGS}}
+
+  ref:conda:install:
+    internal: true
+    requires:
+      vars: [PACKAGES]
+    preconditions:
+      - sh: command -v conda
+        msg: conda not found
+      - sh: '{{if and .ENV .PREFIX}}false{{else if or .ENV .PREFIX}}true{{else}}false{{end}}'
+        msg: Set exactly one of ENV or PREFIX
+    cmds:
+      - conda install -y {{.CHANNELS}} {{if .ENV}}-n "{{.ENV}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.PACKAGES}} {{.FLAGS}}
+
+  ref:curl:download:
+    internal: true
+    cmds:
+      - task: curl:download
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          OUTPUT: '{{.OUTPUT}}'
+          URL: '{{.URL}}'
+
+  ref:install:bin:
+    internal: true
+    requires:
+      vars: [NAME, PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: Binary {{.SOURCE}} not found
+    cmds:
+      - task: ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}" "{{.PREFIX}}/bin/{{.NAME}}"
+
+  ref:install:cli:
+    internal: true
+    requires:
+      vars: [BIN, NAME, PREFIX]
+    preconditions:
+      - sh: test -f "{{.BIN}}"
+        msg: Binary {{.BIN}} not found
+    cmds:
+      - task: ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - MAN1="{{.MAN1}}" MAN1_ALT="{{.MAN1_ALT}}" BASH_COMP="{{.BASH_COMP}}" ZSH_COMP="{{.ZSH_COMP}}" FISH_COMP="{{.FISH_COMP}}" NU_COMP="{{.NU_COMP}}" "{{.TASKFILE_DIR}}/_helpers/install-cli.sh" "{{.BIN}}" "{{.PREFIX | clean}}" "{{.NAME}}"
+
+  ref:prefix:guard:
+    internal: true
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing into {{.PREFIX}}
+      - sh: test -d "{{.PREFIX | clean | dir}}"
+        msg: Create PREFIX parent directory {{.PREFIX | clean | dir}} first
+      - sh: test ! -e "{{.PREFIX | clean}}" && test ! -L "{{.PREFIX | clean}}"
+        msg: Install prefix {{.PREFIX}} already exists
+
+  ref:uv:pip:install:
+    internal: true
+    cmds:
+      - task: uv:pip:install
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '{{.PACKAGES}}'
+          PYTHON: '{{.PYTHON}}'
+
+  ref:uv:venv:
+    internal: true
+    cmds:
+      - task: uv:venv
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'

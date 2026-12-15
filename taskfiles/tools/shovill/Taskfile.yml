@@ -1,0 +1,68 @@
+version: '3'
+
+tasks:
+  doctor: shovill --version
+
+  install:conda:
+    desc: Create a new conda environment for Shovill from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::shovill{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Shovill via Homebrew (brewsci/bio/shovill)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/shovill
+
+  test:version:
+    desc: Verify shovill --version reports a version string on PATH
+    cmds:
+      - out=$(shovill --version 2>&1) && case "$out" in *shovill\ [0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify shovill --help prints core assembly options on PATH
+    cmds:
+      - out=$(shovill --help 2>&1) && case "$out" in *--outdir*) ;; *) false ;; esac && case "$out" in *--R1*) ;; *) false ;; esac && case "$out" in *--R2*) ;; *) false ;; esac && case "$out" in *--assembler*) ;; *) false ;; esac
+
+  test:check:
+    desc: Verify Shovill runtime dependencies via shovill --check on PATH
+    cmds:
+      - shovill --check
+
+  test:
+    desc: Run all Shovill version, help, and dependency check tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:check
+
+  check:
+    desc: Check installed Shovill dependencies and tool versions via shovill --check
+    cmds:
+      - shovill --check
+
+  assemble:
+    desc: Assemble Illumina paired-end bacterial reads (R1, R2) into OUTDIR with Shovill
+    requires:
+      vars: [OUTDIR, R1, R2]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Forward reads FASTQ {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Reverse reads FASTQ {{.R2}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if .ASSEMBLER}}case "{{.ASSEMBLER}}" in spades|skesa|megahit|velvet) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: ASSEMBLER must be spades, skesa, megahit, or velvet
+      - sh: '{{if .TMP_DIR}}test -d "{{.TMP_DIR}}"{{else}}true{{end}}'
+        msg: Temporary directory {{.TMP_DIR | default ""}} not found
+    cmds:
+      - shovill --outdir "{{.OUTDIR}}" --R1 "{{.R1}}" --R2 "{{.R2}}" {{if .ASSEMBLER}}--assembler "{{.ASSEMBLER}}" {{end}}{{if .DEPTH}}--depth "{{.DEPTH}}" {{end}}{{if .GSIZE}}--gsize "{{.GSIZE}}" {{end}}{{if .MINLEN}}--minlen "{{.MINLEN}}" {{end}}{{if .MINCOV}}--mincov "{{.MINCOV}}" {{end}}{{if .CPUS}}--cpus "{{.CPUS}}" {{end}}{{if .RAM}}--ram "{{.RAM}}" {{end}}{{if .KMERS}}--kmers "{{.KMERS}}" {{end}}{{if .OPTS}}--opts {{.OPTS | shellQuote}} {{end}}{{if .NAMEFMT}}--namefmt "{{.NAMEFMT}}" {{end}}{{if .TMP_DIR}}--tmpdir "{{.TMP_DIR}}" {{end}}{{if eq (.TRIM | default "") "true"}}--trim {{end}}{{if eq (.NOREADCORR | default "") "true"}}--noreadcorr {{end}}{{if eq (.NOSTITCH | default "") "true"}}--nostitch {{end}}{{if eq (.NOCORR | default "") "true"}}--nocorr {{end}}{{if eq (.KEEPFILES | default "") "true"}}--keepfiles {{end}}{{if eq (.FORCE | default "") "true"}}--force {{end}}{{.FLAGS}}

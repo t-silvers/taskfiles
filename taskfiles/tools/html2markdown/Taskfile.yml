@@ -1,0 +1,119 @@
+version: '3'
+
+tasks:
+  doctor: html2markdown --version
+
+  download:
+    desc: Download JohannesKaufmann/html-to-markdown prebuilt CLI tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.5.2"}}'
+      DEFAULT_OS: '{{if eq OS "darwin"}}Darwin{{else if eq OS "linux"}}Linux{{else}}{{OS}}{{end}}'
+      DEFAULT_ARCH: '{{if eq ARCH "amd64"}}x86_64{{else if eq ARCH "386"}}i386{{else}}{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s_%s" .DEFAULT_OS .DEFAULT_ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "html-to-markdown-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - Darwin_arm64
+            - Darwin_x86_64
+            - Linux_arm64
+            - Linux_i386
+            - Linux_x86_64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/JohannesKaufmann/html-to-markdown/releases/download/v{{.VERSION}}/html-to-markdown_{{.PLATFORM}}.tar.gz
+
+  download:checksums:
+    desc: Download JohannesKaufmann/html-to-markdown SHA-256 checksums for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.5.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "html-to-markdown_%s_checksums.txt" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/JohannesKaufmann/html-to-markdown/releases/download/v{{.VERSION}}/html-to-markdown_{{.VERSION}}_checksums.txt
+
+  install:prebuilt:
+    desc: Install html2markdown binary from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: html2markdown
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/html2markdown'
+
+  install:homebrew:
+    desc: Install html2markdown via JohannesKaufmann/tap Homebrew formula
+    cmds:
+      - brew install {{.FLAGS}} JohannesKaufmann/tap/html2markdown
+
+  install:go:
+    desc: Install html2markdown CLI via go install (optional VERSION; defaults to latest)
+    vars:
+      VERSION_TAG: '{{if .VERSION}}v{{.VERSION | default "" | trimPrefix "v"}}{{else}}latest{{end}}'
+    preconditions:
+      - sh: command -v go
+        msg: Go toolchain not found
+    cmds:
+      - go install {{.FLAGS}} github.com/JohannesKaufmann/html-to-markdown/v2/cli/html2markdown@{{.VERSION_TAG}}
+
+  test:version:
+    desc: Verify html2markdown --version prints version metadata on PATH
+    cmds:
+      - out=$(html2markdown --version) && case "$out" in *html2markdown*GitVersion:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run stdin HTML-to-Markdown conversion smoke test on PATH
+    cmds:
+      - out=$(printf '<strong>important</strong>\n' | html2markdown) && test "$out" = "**important**"
+
+  test:
+    desc: Run html2markdown version and stdin conversion smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  convert:
+    desc: Convert HTML from INPUT (file, directory, glob) or stdin to Markdown (stdout or OUTPUT)
+    silent: true
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - html2markdown {{if .INPUT}}--input "{{.INPUT}}" {{end}}{{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if eq (.OVERWRITE | default "") "true"}}--output-overwrite {{end}}{{if .DOMAIN}}--domain "{{.DOMAIN}}" {{end}}{{if .INCLUDE_SELECTOR}}--include-selector {{.INCLUDE_SELECTOR | default "" | shellQuote}} {{end}}{{if .EXCLUDE_SELECTOR}}--exclude-selector {{.EXCLUDE_SELECTOR | default "" | shellQuote}} {{end}}{{if eq (.TABLE | default "") "true"}}--plugin-table {{end}}{{if eq (.STRIKETHROUGH | default "") "true"}}--plugin-strikethrough {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  convert:gfm:
+    desc: Convert HTML to GitHub Flavored Markdown with table and strikethrough plugins enabled
+    silent: true
+    cmds:
+      - task: convert
+        vars:
+          CLI_ARGS: '{{.CLI_ARGS}}'
+          DOMAIN: '{{.DOMAIN}}'
+          EXCLUDE_SELECTOR: '{{.EXCLUDE_SELECTOR}}'
+          FLAGS: '{{.FLAGS}}'
+          INCLUDE_SELECTOR: '{{.INCLUDE_SELECTOR}}'
+          INPUT: '{{.INPUT}}'
+          OUTPUT: '{{.OUTPUT}}'
+          OVERWRITE: '{{.OVERWRITE}}'
+          STRIKETHROUGH: 'true'
+          TABLE: 'true'
+
+  from-url:
+    desc: Fetch HTML from URL via curl and convert to Markdown (resolves relative links via DOMAIN or URL)
+    silent: true
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: command -v curl
+        msg: curl not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - curl -fsSL {{.CURL_FLAGS}} -- "{{.URL}}" | html2markdown --domain "{{.DOMAIN | default .URL}}" {{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if eq (.OVERWRITE | default "") "true"}}--output-overwrite {{end}}{{if .INCLUDE_SELECTOR}}--include-selector {{.INCLUDE_SELECTOR | default "" | shellQuote}} {{end}}{{if .EXCLUDE_SELECTOR}}--exclude-selector {{.EXCLUDE_SELECTOR | default "" | shellQuote}} {{end}}{{if eq (.TABLE | default "") "true"}}--plugin-table {{end}}{{if eq (.STRIKETHROUGH | default "") "true"}}--plugin-strikethrough {{end}}{{.FLAGS}} {{.CLI_ARGS}}

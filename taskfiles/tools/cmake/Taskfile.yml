@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: cmake --version && ctest --version
+
+  configure:
+    desc: Configure SOURCE into new BUILD for a separate new PREFIX
+    vars:
+      BUILD_TYPE: '{{.BUILD_TYPE | default "Release"}}'
+      CMAKE: '{{.CMAKE | default "cmake"}}'
+    requires:
+      vars: [SOURCE, BUILD, PREFIX]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt"
+        msg: CMakeLists.txt not found in {{.SOURCE}}
+      - sh: test "{{.BUILD | clean}}" != "{{.PREFIX | clean}}"
+        msg: BUILD and PREFIX must be different directories
+      - sh: test -d "{{.BUILD | clean | dir}}"
+        msg: 'Create the parent directory for BUILD first: {{.BUILD | clean | dir}}'
+      - sh: test ! -e "{{.BUILD | clean}}" && test ! -L "{{.BUILD | clean}}"
+        msg: 'Refusing existing BUILD path: {{.BUILD}}'
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir "{{.BUILD}}"
+      - parent=$(CDPATH='' cd -- "{{.PREFIX | clean | dir}}" && pwd) && {{.CMAKE}} -S "{{.SOURCE}}" -B "{{.BUILD}}" -DCMAKE_BUILD_TYPE="{{.BUILD_TYPE}}" -DCMAKE_INSTALL_PREFIX:PATH="${parent%/}/{{.PREFIX | clean | base}}" {{.FLAGS}}
+
+  build:
+    desc: Compile an already configured BUILD directory (JOBS defaults to 1)
+    vars:
+      CMAKE: '{{.CMAKE | default "cmake"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+    cmds:
+      - '{{.CMAKE}} --build "{{.BUILD}}" --parallel "{{.JOBS}}" {{.FLAGS}}'
+
+  test:
+    desc: Run the upstream CTest suite in BUILD; fail when no tests are defined
+    vars:
+      CTEST: '{{.CTEST | default "ctest"}}'
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+    cmds:
+      - '{{.CTEST}} --test-dir "{{.BUILD}}" --output-on-failure --no-tests=error {{.FLAGS}}'
+
+  install:
+    desc: Install BUILD into its configured new PREFIX without merging an existing install
+    vars:
+      CMAKE: '{{.CMAKE | default "cmake"}}'
+    requires:
+      vars: [BUILD, PREFIX]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/CMakeCache.txt"
+        msg: CMakeCache.txt not found in {{.BUILD}}; run configure first
+      - sh: |
+          configured=$(awk -F= '/^CMAKE_INSTALL_PREFIX:(PATH|STRING|UNINITIALIZED)=/ {sub(/^[^=]*=/, ""); print; exit}' "{{.BUILD}}/CMakeCache.txt")
+          configured=${configured%/}
+          parent=$(CDPATH='' cd -- "{{.PREFIX | clean | dir}}" && pwd)
+          want="${parent%/}/{{.PREFIX | clean | base}}"
+          test -n "$configured" && test "$configured" = "$want"
+        msg: PREFIX must match configured CMAKE_INSTALL_PREFIX in {{.BUILD}}/CMakeCache.txt
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir "{{.PREFIX}}"
+      - '{{.CMAKE}} --install "{{.BUILD}}" --prefix "{{.PREFIX}}" {{.FLAGS}}'

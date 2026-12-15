@@ -1,0 +1,158 @@
+version: '3'
+
+tasks:
+  doctor: direnv version
+
+  download:
+    desc: Download direnv/direnv prebuilt release binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.38.2"}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "direnv-%s-%s" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - darwin-amd64
+            - darwin-arm64
+            - freebsd-amd64
+            - freebsd-arm64
+            - linux-386
+            - linux-amd64
+            - linux-arm
+            - linux-arm64
+            - linux-ppc64le
+            - linux-riscv64
+            - linux-s390x
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/direnv/direnv/releases/download/v{{.VERSION}}/direnv.{{.PLATFORM}}
+
+  download:source:
+    desc: Download direnv/direnv source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.38.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "direnv-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/direnv/direnv/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install downloaded direnv binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: direnv
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Compile and install direnv from extracted SOURCE into new PREFIX via Go
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v go
+        msg: Go toolchain (1.26+ for v2.38.x) not found
+      - sh: test -f "{{.SOURCE}}/go.mod" && test -f "{{.SOURCE}}/version.txt"
+        msg: direnv source tree (go.mod and version.txt) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - GO_BUILD_FLAGS="{{.GO_BUILD_FLAGS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX | clean}}"
+
+  install:homebrew:
+    desc: Install direnv via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} direnv
+
+  install:conda:
+    desc: Install direnv from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"direnv{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify direnv on PATH reports a semantic version
+    cmds:
+      - out=$(direnv version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify direnv CLI help lists core subcommands
+    cmds:
+      - out=$(direnv help) && case "$out" in *allow*deny*exec*reload*status*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated temporary-directory direnv allow, exec, and deny smoke test
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all direnv version, help, and isolated smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  allow:
+    desc: Authorize direnv to load TARGET (.envrc, .env, or directory; defaults to current directory)
+    preconditions:
+      - sh: '{{if .TARGET}}test -e "{{.TARGET}}"{{else}}true{{end}}'
+        msg: Target path {{.TARGET | default ""}} not found
+    cmds:
+      - direnv allow {{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}
+
+  deny:
+    desc: Revoke direnv authorization for TARGET (.envrc, .env, or directory; defaults to current directory)
+    preconditions:
+      - sh: '{{if .TARGET}}test -e "{{.TARGET}}"{{else}}true{{end}}'
+        msg: Target path {{.TARGET | default ""}} not found
+    cmds:
+      - direnv deny {{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}
+
+  status:
+    desc: Print direnv configuration and loaded .envrc status
+    silent: true
+    cmds:
+      - direnv status {{.FLAGS}}
+
+  reload:
+    desc: Trigger a reload of the current directory environment in direnv
+    cmds:
+      - direnv reload {{.FLAGS}}
+
+  exec:
+    desc: Run a command after -- with the direnv environment loaded from DIR
+    requires:
+      vars: [DIR]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass a command to execute after --
+    cmds:
+      - direnv exec "{{.DIR}}" {{.CLI_ARGS}}
+
+  hook:
+    desc: Print direnv shell integration hook script for SHELL_NAME
+    silent: true
+    requires:
+      vars: [SHELL_NAME]
+    cmds:
+      - direnv hook "{{.SHELL_NAME}}"
+
+  prune:
+    desc: Remove stale direnv allow entries for deleted files
+    cmds:
+      - direnv prune {{.FLAGS}}

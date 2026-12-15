@@ -1,0 +1,265 @@
+version: '3'
+
+tasks:
+  doctor: mise doctor
+
+  # on every push
+  ci:
+    desc: Verify mise.lock and install locked project tools for CI
+    cmds:
+      - task: lock:check
+      - task: install:locked
+
+  lint:
+    aliases: [fmt:check]
+    desc: Check mise config formatting in the current directory
+    cmds:
+      - mise fmt --check
+
+  format:
+    aliases: [fmt]
+    desc: Format mise config files in the current directory
+    status:
+      - mise fmt --check
+    cmds:
+      - mise fmt
+
+  setup:
+    desc: Trust mise config and install project tools
+    cmds:
+      - task: trust
+      - task: install
+
+  trust:
+    desc: Trust mise configuration files in the current directory
+    status:
+      - out=$(mise trust --show) && test -n "$out" && ! (printf '%s\n' "$out" | grep -Eq ':[[:space:]]+untrusted$')
+    cmds:
+      - mise trust {{.FLAGS}}
+
+  scheduled:global:
+    desc: Upgrade global mise tools, prune unused versions, and clear cache
+    cmds:
+      - task: upgrade:global
+      - task: prune
+      - task: cache:clear
+
+  scheduled:project:
+    desc: Upgrade lockfile format and bump project lockfile pins
+    cmds:
+      - task: lock:upgrade
+      - task: lock:bump
+
+  deps:
+    desc: Manage project dependencies
+    cmds:
+      - mise deps {{.FLAGS}}
+
+  install:
+    desc: Install the tools in your config
+    status:
+      - mise -q install --dry-run-code {{.FLAGS}} {{.TOOLS}}
+    cmds:
+      - mise install {{.FLAGS}} {{.TOOLS}}
+
+  # installs exactly what's locked; jdx/mise-action adds --locked itself
+  install:locked:
+    desc: Install tools requiring download URLs from mise.lock
+    cmds:
+      - task: install
+        vars:
+          FLAGS: --locked {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  lock:
+    desc: Create or refresh lockfile versions, checksums, and download URLs
+    env:
+      MISE_SAFE: '{{.MISE_SAFE | default "0"}}'
+    cmds:
+      - mise lock {{.FLAGS}} {{.TOOLS}}
+
+  lock:create:
+    desc: Create or refresh mise.lock for the current project
+    status:
+      - mise -q lock --check
+    cmds:
+      - task: lock
+
+  lock:upgrade:
+    desc: Upgrade lockfiles to the latest format
+    preconditions:
+      - test -f mise.lock
+    cmds:
+      - task: lock
+        vars:
+          FLAGS: --upgrade {{.FLAGS}}
+
+  lock:check:
+    desc: Check that mise.lock is up to date without changing anything
+    cmds:
+      - task: lock
+        vars:
+          FLAGS: --check {{.FLAGS}}
+
+  lock:bump:
+    desc: Advance mise.lock to latest available versions
+    prompt: Update mise dev tools?
+    deps: [lock:bump:dry-run]
+    cmds:
+      - task: lock
+        vars:
+          FLAGS: --bump {{.FLAGS}}
+          MISE_SAFE: '1'
+          TOOLS: '{{.TOOLS}}'
+
+  lock:bump:dry-run:
+    desc: Preview lockfile updates without modifying mise.lock
+    cmds:
+      - task: lock
+        vars:
+          FLAGS: --bump --dry-run {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  ls:
+    desc: List installed and active mise tools
+    silent: true
+    cmds:
+      - mise ls {{.FLAGS}} {{.TOOLS}}
+
+  ls:all-sources:
+    desc: List mise tools across all configuration sources
+    cmds:
+      - task: ls
+        vars:
+          FLAGS: --all-sources {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  ls:prunable:
+    desc: List unused mise tool versions eligible for pruning
+    cmds:
+      - task: ls
+        vars:
+          FLAGS: --prunable {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  prune:
+    desc: Delete tool versions that nothing uses
+    vars:
+      SUBCMD: prune {{.FLAGS}} {{.TOOLS}}
+    status:
+      - mise {{.SUBCMD}} --dry-run-code
+    cmds:
+      - mise {{.SUBCMD}}
+
+  prune:configs:
+    desc: Forget tracked, trusted, and ignored config files that no longer exist
+    cmds:
+      - task: prune
+        vars:
+          FLAGS: --configs {{.FLAGS}}
+
+  prune:tools:
+    desc: Only delete unused tool versions
+    cmds:
+      - task: prune
+        vars:
+          FLAGS: --tools {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  upgrade:
+    desc: Upgrade installed mise tools
+    cmds:
+      - mise upgrade {{.FLAGS}} {{.TOOLS}}
+
+  # Only upgrade tools defined in the global config
+  upgrade:global:
+    desc: Upgrade mise tools declared in the global config
+    cmds:
+      - task: upgrade
+        vars:
+          FLAGS: --global {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  # use mise upgrade --bump to rewrite pins in mise.toml
+  upgrade:bump:
+    desc: Upgrade tools and rewrite pinned versions in mise.toml
+    cmds:
+      - task: upgrade
+        vars:
+          FLAGS: --bump {{.FLAGS}}
+          TOOLS: '{{.TOOLS}}'
+
+  use:
+    desc: Add and install TOOL in the current mise config
+    requires:
+      vars: [TOOL]
+    cmds:
+      - mise use {{.FLAGS}} -- {{.TOOL}}
+
+  registry:
+    desc: Look up TOOL in the mise registry (optionally filtered by BACKEND)
+    preconditions:
+      - sh: case "{{.TOOL}}" in *:*) false ;; esac
+        msg: Use short name for {{.TOOL}} and BACKEND= for backend
+      - sh: case "{{.TOOL}}" in *@*) false ;; esac
+        msg: Omit version; use {{.TOOL | default "" | splitList "@" | first}}
+    cmds:
+      - mise registry {{if .BACKEND}}-b "{{.BACKEND}}" {{end}}{{.FLAGS}}{{if .TOOL}} -- "{{.TOOL}}"{{end}}
+
+  cache:clear:
+    desc: Delete cached data (optional MISE_TASK, TOOLS, FLAGS)
+    cmds:
+      - mise cache clear {{if .MISE_TASK}}--task "{{.MISE_TASK}}" {{end}}{{.FLAGS}} {{.TOOLS}}
+
+  cache:path:
+    desc: Print the mise cache directory path
+    silent: true
+    cmds:
+      - mise cache path
+
+  # automated prunes for files using settings.cache_prune_age
+  cache:prune:
+    desc: Remove cache files that have not been accessed recently
+    cmds:
+      - mise cache prune
+
+  token:*:
+    desc: Show the HOST token mise will use
+    vars:
+      HOST: '{{index .MATCH 0}}'
+    requires:
+      vars:
+        - name: HOST
+          enum: [forgejo, github, gitlab]
+    cmds:
+      - mise token {{.HOST}} {{.FLAGS}}
+
+  token:github:set:
+    desc: Configure mise to read the GitHub token from the OS keyring via git credentials
+    platforms: [darwin]
+    status:
+      - 'out=$(mise token github) && test -n "$out" && case "$out" in *": (none)"*) false ;; esac'
+    cmds:
+      - mise settings github.use_git_credentials=true
+      - task: token:github
+
+  uninstall:
+    aliases: [implode]
+    desc: Uninstall mise installed using standalone installation
+    summary: |
+      Uninstall mise installed using standalone installation.
+
+      mise implode removes the CLI, installed tools, cache and state,
+      including the system data directory when present. It keeps the
+      user config directory unless you pass --config.
+
+      Remove the mise activate line from your shell startup file yourself.
+    prompt: Uninstall mise?
+    deps: [uninstall:dry-run]
+    cmds:
+      - mise implode {{.FLAGS}}
+
+  uninstall:dry-run:
+    desc: Preview files that standalone mise uninstall would remove
+    cmds:
+      - mise implode --dry-run {{.FLAGS}}

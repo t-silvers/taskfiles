@@ -1,0 +1,141 @@
+version: '3'
+
+tasks:
+  doctor: oh-my-posh --version
+
+  download:
+    desc: Download JanDeDobbeleer/oh-my-posh prebuilt binary for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "33.4.2"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "posh-%s" .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - darwin-amd64
+            - darwin-arm64
+            - freebsd-amd64
+            - freebsd-arm
+            - freebsd-arm64
+            - linux-amd64
+            - linux-arm
+            - linux-arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v{{.VERSION}}/posh-{{.TARGET}}
+
+  install:prebuilt:
+    desc: Install downloaded oh-my-posh binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: oh-my-posh
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install Oh My Posh via Homebrew (jandedobbeleer/oh-my-posh/oh-my-posh)
+    cmds:
+      - brew install {{.FLAGS}} jandedobbeleer/oh-my-posh/oh-my-posh
+
+  cache:path:
+    desc: Print the Oh My Posh cache directory path
+    silent: true
+    cmds:
+      - oh-my-posh cache path {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  cache:clear:
+    desc: Clear all cached Oh My Posh values
+    cmds:
+      - oh-my-posh cache clear {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  cache:ttl:
+    desc: Print the Oh My Posh cache TTL in days
+    silent: true
+    cmds:
+      - oh-my-posh cache ttl {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  cache:show:
+    desc: Print cached Oh My Posh values (optional SESSION=true for session cache)
+    silent: true
+    cmds:
+      - oh-my-posh cache show {{if eq (.SESSION | default "") "true"}}--session {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  config:edit:
+    desc: Edit the Oh My Posh config in EDITOR (optional CONFIG path)
+    interactive: true
+    cmds:
+      - oh-my-posh config edit {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  config:export:
+    desc: Export Oh My Posh config in FORMAT (json, toml, yaml; optional CONFIG and OUTPUT)
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "json"}}'
+    requires:
+      vars:
+        - name: FORMAT
+          enum: [json, toml, yaml]
+    preconditions:
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - oh-my-posh config export --format "{{.FORMAT}}" {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  font:install:
+    desc: Install a Nerd Font via Oh My Posh (optional FONT name and HEADLESS=true)
+    interactive: true
+    cmds:
+      - oh-my-posh font install {{if .FONT}}"{{.FONT}}" {{end}}{{if eq (.HEADLESS | default "") "true"}}--headless {{end}}{{.FLAGS}}
+
+  font:configure:
+    desc: Configure the terminal font via Oh My Posh
+    interactive: true
+    cmds:
+      - oh-my-posh font configure {{.FLAGS}}
+
+  init:
+    desc: Generate Oh My Posh shell initialization script for SHELL_NAME (optional CONFIG, PRINT=true, EVAL=true)
+    silent: true
+    requires:
+      vars:
+        - name: SHELL_NAME
+          enum:
+            - bash
+            - cmd
+            - elvish
+            - fish
+            - nu
+            - powershell
+            - pwsh
+            - xonsh
+            - zsh
+    cmds:
+      - oh-my-posh init "{{.SHELL_NAME}}" {{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{if eq (.PRINT | default "") "true"}}--print {{end}}{{if eq (.EVAL | default "") "true"}}--eval {{end}}{{if eq (.STRICT | default "") "true"}}--strict {{end}}{{.FLAGS}}
+
+  test:version:
+    desc: Verify oh-my-posh --version prints a semantic version on PATH
+    cmds:
+      - out=$(oh-my-posh --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify oh-my-posh --help prints core prompt management subcommands on PATH
+    cmds:
+      - out=$(oh-my-posh --help) && case "$out" in *cache*config*font*init*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Oh My Posh shell init script generation smoke test on PATH
+    cmds:
+      - out=$(oh-my-posh init zsh --print) && case "$out" in *POSH_SHELL*oh-my-posh*) ;; *) false ;; esac
+
+  test:
+    desc: Run Oh My Posh version, help, and offline init smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke

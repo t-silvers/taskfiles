@@ -1,0 +1,238 @@
+version: '3'
+
+tasks:
+  doctor: brew doctor -q
+
+  download:pkg:
+    desc: Download Homebrew macOS .pkg installer for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "7.0.21"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "Homebrew-%s.pkg" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/Homebrew/brew/releases/download/{{.VERSION}}/Homebrew.pkg
+
+  download:installer:
+    desc: Download official Homebrew install.sh script to OUTPUT for review before running
+    vars:
+      OUTPUT: '{{.OUTPUT | default "homebrew-install.sh"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+
+  test:version:
+    desc: Verify brew --version prints a Homebrew version header on PATH
+    cmds:
+      - out=$(brew --version) && case "$out" in Homebrew*) ;; *) false ;; esac
+
+  test:config:
+    desc: Verify brew config prints active Homebrew prefix metadata
+    cmds:
+      - out=$(brew config) && case "$out" in *"HOMEBREW_VERSION:"*) ;; *) false ;; esac
+
+  test:
+    desc: Run Homebrew version and configuration smoke tests
+    cmds:
+      - task: test:version
+      - task: test:config
+
+  config:
+    desc: Display Homebrew system configuration and environment paths
+    silent: true
+    cmds:
+      - brew config
+
+  shellenv:
+    desc: Print shell environment exports for the active Homebrew installation
+    silent: true
+    cmds:
+      - brew shellenv {{.FLAGS}}
+
+  update:
+    desc: Fetch newest versions of Homebrew and all formulae and casks
+    cmds:
+      - brew update {{.FLAGS}}
+
+  outdated:
+    desc: List installed Homebrew formulae and casks with newer versions available
+    silent: true
+    cmds:
+      - brew outdated {{.FLAGS}} {{.PACKAGES}}
+
+  upgrade:
+    desc: Upgrade outdated Homebrew formulae and casks (optional PACKAGES)
+    cmds:
+      - brew upgrade {{if eq (.CASK | default "") "true"}}--cask {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  install:
+    desc: Install Homebrew PACKAGES (set CASK=true for casks)
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - brew install {{if eq (.CASK | default "") "true"}}--cask {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  uninstall:
+    desc: Uninstall Homebrew PACKAGES (set CASK=true for casks)
+    prompt: Uninstall Homebrew package(s) {{.PACKAGES}}?
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - brew uninstall {{if eq (.CASK | default "") "true"}}--cask {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  list:
+    desc: List installed Homebrew formulae and casks (optional PACKAGES)
+    silent: true
+    cmds:
+      - brew list {{.FLAGS}} {{.PACKAGES}}
+
+  leaves:
+    desc: List installed formulae that are not dependencies of other installed formulae
+    silent: true
+    cmds:
+      - brew leaves {{.FLAGS}}
+
+  info:
+    desc: Display metadata for Homebrew PACKAGES (optional JSON=v2 or v1)
+    silent: true
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - brew info {{if .JSON}}--json={{.JSON}} {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  search:
+    desc: Search Homebrew formulae and casks matching QUERY
+    silent: true
+    requires:
+      vars: [QUERY]
+    cmds:
+      - brew search {{.FLAGS}} -- {{.QUERY | default "" | shellQuote}}
+
+  tap:
+    desc: List installed Homebrew taps or add TAP (optional custom URL)
+    cmds:
+      - brew tap {{.FLAGS}}{{if .TAP}} "{{.TAP}}"{{end}}{{if .URL}} "{{.URL}}"{{end}}
+
+  untap:
+    desc: Remove an installed Homebrew TAP
+    requires:
+      vars: [TAP]
+    cmds:
+      - brew untap {{.FLAGS}} "{{.TAP}}"
+
+  autoremove:dry-run:
+    desc: Preview unused Homebrew formula dependencies without uninstalling anything
+    cmds:
+      - brew autoremove --dry-run {{.FLAGS}}
+
+  autoremove:
+    desc: Uninstall unused Homebrew formula dependencies
+    prompt: Run brew autoremove to uninstall unused formula dependencies?
+    deps: [autoremove:dry-run]
+    cmds:
+      - brew autoremove {{.FLAGS}}
+
+  bundle:dump:
+    desc: Dump installed Homebrew packages to stdout or FILE (set FORCE=true to overwrite an existing FILE)
+    vars:
+      FORCE: '{{.FORCE | default "false"}}'
+    requires:
+      vars:
+        - name: FORCE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if and .FILE (ne .FILE "-") (ne .FORCE "true")}}test ! -e "{{.FILE | clean}}" && test ! -L "{{.FILE | clean}}"{{else}}true{{end}}'
+        msg: Brewfile {{.FILE | default ""}} already exists (set FORCE=true to overwrite)
+    cmds:
+      - brew bundle dump --file={{.FILE | default "-" | shellQuote}}{{if eq .FORCE "true"}} --force{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  bundle:check:
+    desc: Check whether Brewfile dependencies are installed
+    cmds:
+      - brew bundle check{{if .FILE}} --file="{{.FILE}}"{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  bundle:install:
+    desc: Install Brewfile dependencies
+    cmds:
+      - brew bundle install{{if .FILE}} --file="{{.FILE}}"{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  bundle:list:
+    desc: List dependencies declared in a Brewfile
+    silent: true
+    cmds:
+      - brew bundle list{{if .FILE}} --file="{{.FILE}}"{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  bundle:cleanup:dry-run:
+    desc: Preview installed Homebrew packages not listed in the Brewfile
+    cmds:
+      - brew bundle cleanup{{if .FILE}} --file="{{.FILE}}"{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  bundle:cleanup:
+    desc: Uninstall Homebrew packages not listed in the Brewfile
+    prompt: Run brew bundle cleanup --force to remove packages absent from the Brewfile?
+    deps: [bundle:cleanup:dry-run]
+    cmds:
+      - brew bundle cleanup --force{{if .FILE}} --file="{{.FILE}}"{{end}}{{if .FLAGS}} {{.FLAGS}}{{end}}
+
+  cleanup:dry-run:
+    desc: Preview stale Homebrew versions and downloads without deleting anything
+    cmds:
+      - brew cleanup --dry-run{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .PACKAGES}} {{.PACKAGES}}{{end}}
+
+  cleanup:
+    desc: Remove stale Homebrew versions and downloads
+    prompt: Run brew cleanup to remove stale versions and downloads?
+    deps: [cleanup:dry-run]
+    cmds:
+      - brew cleanup{{if .FLAGS}} {{.FLAGS}}{{end}}{{if .PACKAGES}} {{.PACKAGES}}{{end}}
+
+  services:list:
+    desc: List Homebrew-managed background services and their status
+    silent: true
+    cmds:
+      - brew services list {{.FLAGS}}
+
+  services:info:
+    desc: Show configuration details for Homebrew SERVICE (or set ALL=true)
+    silent: true
+    preconditions:
+      - sh: '{{if or .SERVICE (eq (.ALL | default "") "true")}}true{{else}}false{{end}}'
+        msg: Set SERVICE or ALL=true
+    cmds:
+      - brew services info {{if eq (.ALL | default "") "true"}}--all {{else}}"{{.SERVICE}}" {{end}}{{.FLAGS}}
+
+  services:start:
+    desc: Start Homebrew SERVICE and register it to launch at login
+    requires:
+      vars: [SERVICE]
+    cmds:
+      - brew services start "{{.SERVICE}}" {{.FLAGS}}
+
+  services:stop:
+    desc: Stop Homebrew SERVICE and unregister it from login startup
+    requires:
+      vars: [SERVICE]
+    cmds:
+      - brew services stop "{{.SERVICE}}" {{.FLAGS}}
+
+  services:restart:
+    desc: Restart Homebrew SERVICE and register it to launch at login
+    requires:
+      vars: [SERVICE]
+    cmds:
+      - brew services restart "{{.SERVICE}}" {{.FLAGS}}
+
+  services:run:
+    desc: Run Homebrew SERVICE immediately without registering it for login startup
+    requires:
+      vars: [SERVICE]
+    cmds:
+      - brew services run "{{.SERVICE}}" {{.FLAGS}}
+
+  services:cleanup:
+    desc: Remove unused Homebrew service configuration files
+    cmds:
+      - brew services cleanup {{.FLAGS}}

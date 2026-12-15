@@ -1,0 +1,122 @@
+version: '3'
+
+tasks:
+  doctor: ollama --version
+
+  download:
+    desc: Download ollama/ollama prebuilt release archive for VERSION and ASSET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.40.22"}}'
+      ASSET: '{{.ASSET | default (eq OS "darwin" | ternary "ollama-darwin.tgz" (printf "ollama-linux-%s.tar.zst" ARCH))}}'
+      OUTPUT: '{{.OUTPUT | default .ASSET}}'
+    requires:
+      vars:
+        - name: ASSET
+          enum:
+            - ollama-darwin.tgz
+            - ollama-linux-amd64-mlx.tar.zst
+            - ollama-linux-amd64-rocm.tar.zst
+            - ollama-linux-amd64.tar.zst
+            - ollama-linux-arm64-jetpack6.tar.zst
+            - ollama-linux-arm64.tar.zst
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/ollama/ollama/releases/download/v{{.VERSION}}/{{.ASSET}}
+
+  install:prebuilt:
+    desc: Install ollama binary and bundled runtime libraries from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bin/ollama" || test -f "{{.SOURCE}}/ollama"
+        msg: ollama binary not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install Ollama CLI via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} ollama
+
+  serve:
+    desc: Start the Ollama server (optional HOST and MODELS_DIR)
+    interactive: true
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}{{if .MODELS_DIR}}OLLAMA_MODELS="{{.MODELS_DIR}}" {{end}}ollama serve {{.FLAGS}}'
+
+  pull:
+    desc: Pull MODEL from an Ollama registry (optional INSECURE=true and HOST)
+    requires:
+      vars: [MODEL]
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama pull {{if eq (.INSECURE | default "") "true"}}--insecure {{end}}{{.FLAGS}} "{{.MODEL}}"'
+
+  list:
+    desc: List locally available Ollama models (optional HOST)
+    silent: true
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama list {{.FLAGS}}'
+
+  ps:
+    desc: List currently loaded Ollama models (optional HOST)
+    silent: true
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama ps {{.FLAGS}}'
+
+  run:
+    desc: Run Ollama MODEL interactively or with one-shot PROMPT (optional FORMAT, KEEPALIVE, HOST)
+    interactive: true
+    requires:
+      vars: [MODEL]
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama run {{if .FORMAT}}--format "{{.FORMAT}}" {{end}}{{if .KEEPALIVE}}--keepalive "{{.KEEPALIVE}}" {{end}}{{.FLAGS}} "{{.MODEL}}"{{if .PROMPT}} {{.PROMPT | default "" | shellQuote}}{{end}}'
+
+  show:
+    desc: Show information for Ollama MODEL (optional SECTION, VERBOSE=true, HOST)
+    silent: true
+    vars:
+      SECTION: '{{.SECTION | default "summary"}}'
+    requires:
+      vars:
+        - MODEL
+        - name: SECTION
+          enum: [summary, license, modelfile, parameters, system, template]
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama show {{if ne .SECTION "summary"}}--{{.SECTION}} {{end}}{{if eq (.VERBOSE | default "") "true"}}--verbose {{end}}{{.FLAGS}} "{{.MODEL}}"'
+
+  stop:
+    desc: Unload a running Ollama MODEL from memory (optional HOST)
+    requires:
+      vars: [MODEL]
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama stop {{.FLAGS}} "{{.MODEL}}"'
+
+  rm:
+    desc: Remove local Ollama MODEL (or multiple models after --; optional HOST)
+    prompt: Remove local Ollama model(s){{if .MODEL}} {{.MODEL}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}?
+    preconditions:
+      - sh: '{{if or .MODEL .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide MODEL or one or more model names after --
+    cmds:
+      - '{{if .HOST}}OLLAMA_HOST="{{.HOST}}" {{end}}ollama rm {{.FLAGS}}{{if .MODEL}} "{{.MODEL}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+
+  test:version:
+    desc: Verify ollama --version prints an Ollama client or server version on PATH
+    cmds:
+      - out=$(ollama --version 2>&1) && case "$out" in *"version is "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ollama --help prints core server and model subcommands on PATH
+    cmds:
+      - out=$(ollama --help) && case "$out" in *serve*pull*list*ps*run*) ;; *) false ;; esac
+
+  test:
+    desc: Run Ollama version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help

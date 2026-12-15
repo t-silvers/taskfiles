@@ -1,0 +1,115 @@
+version: '3'
+
+tasks:
+  doctor: bwa-mem2 version
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 multi-SIMD BWA-MEM2 release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.3"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bwa-mem2-%s_x64-linux.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bwa-mem2/bwa-mem2/releases/download/v{{.VERSION}}/bwa-mem2-{{.VERSION}}_x64-linux.tar.bz2
+
+  download:source:
+    desc: Download BWA-MEM2 source tarball (including ext/safestringlib submodule) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.3"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bwa-mem2-%s-source.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/bwa-mem2/bwa-mem2/releases/download/v{{.VERSION}}/Source_code_including_submodules.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt BWA-MEM2 dispatcher and SIMD executables from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bwa-mem2"
+        msg: Prebuilt bwa-mem2 executable not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-binaries.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:build:
+    desc: Compile and install BWA-MEM2 from SOURCE into new PREFIX (multi-SIMD by default; set ARCH for single binary)
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/ext/safestringlib/include/safe_str_lib.h"
+        msg: BWA-MEM2 source with ext/safestringlib submodule not found in {{.SOURCE}} (use Source_code_including_submodules.tar.gz)
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .ARCH}}arch="{{.ARCH}}" {{end}}{{.MAKE_FLAGS}} {{if .ARCH}}all{{else}}multi{{end}}
+      - '"{{.TASKFILE_DIR}}/install-binaries.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda bwa-mem2 into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bwa-mem2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify bwa-mem2 version prints a version string on PATH
+    cmds:
+      - out=$(bwa-mem2 version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional bwa-mem2 index and bwa-mem2 mem alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all BWA-MEM2 verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  index:
+    desc: Build a BWA-MEM2 FM-index for reference FASTA (optional PREFIX)
+    requires:
+      vars: [FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create index parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - bwa-mem2 index {{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.FLAGS}} "{{.FASTA}}"
+
+  mem:
+    desc: Align single-end or paired-end reads (R1, optional R2) against BWA-MEM2 INDEX
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [INDEX, R1]
+    preconditions:
+      - sh: test -f "{{.INDEX}}.bwt.2bit.64"
+        msg: BWA-MEM2 index {{.INDEX}}.bwt.2bit.64 not found (run bwa-mem2 index first; BWA .bwt indices are incompatible)
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - bwa-mem2 mem -t "{{.THREADS}}" {{if .READ_GROUP}}-R "{{.READ_GROUP}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.INDEX}}" "{{.R1}}" {{if .R2}}"{{.R2}}"{{end}}

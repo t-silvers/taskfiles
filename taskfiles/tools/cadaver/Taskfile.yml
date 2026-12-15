@@ -1,0 +1,119 @@
+version: '3'
+
+tasks:
+  doctor: cadaver --version
+
+  download:
+    desc: Download cadaver source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.28"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "cadaver-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://notroj.github.io/cadaver/cadaver-{{.VERSION}}.tar.gz
+
+  download:neon:
+    desc: Download standalone neon HTTP/WebDAV library tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.37.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "neon-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://notroj.github.io/neon/neon-{{.VERSION}}.tar.gz
+
+  install:homebrew:
+    desc: Install cadaver (with neon, readline, and gettext) via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} cadaver
+
+  install:build:neon:
+    desc: Configure, compile, and install standalone neon from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/configure" && test -f "{{.SOURCE}}/src/ne_session.c"
+        msg: neon release source (configure and src/ne_session.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{if or (eq .SSL "no") (eq .SSL "0") (eq .SSL "false")}}--without-ssl{{else if or (not .SSL) (eq .SSL "1") (eq .SSL "true") (eq .SSL "yes")}}--with-ssl{{else}}--with-ssl={{.SSL}}{{end}} {{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          RUN_CHECK: '{{.RUN_CHECK}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Configure, compile, and install cadaver from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/configure" && test -f "{{.SOURCE}}/src/cadaver.c"
+        msg: cadaver release source (configure and src/cadaver.c) not found in {{.SOURCE}}
+      - sh: '{{if .NEON}}test -d "{{.NEON}}"{{else}}true{{end}}'
+        msg: External neon prefix {{.NEON | default ""}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" NEON="{{.NEON}}" SSL="{{.SSL}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  test:version:
+    desc: Verify cadaver on PATH reports version and neon library info
+    cmds:
+      - out=$(cadaver --version) && case "$out" in *"cadaver "*"neon "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify cadaver CLI help lists core options
+    cmds:
+      - out=$(cadaver --help) && case "$out" in *--tolerant*--rcfile*--version*) ;; *) false ;; esac
+
+  test:
+    desc: Run cadaver version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  open:
+    desc: Open an interactive WebDAV session to absolute URL (optional TOLERANT=true, PROXY, RCFILE)
+    vars:
+      TOLERANT: '{{.TOLERANT | default "false"}}'
+    requires:
+      vars:
+        - URL
+        - name: TOLERANT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: case "{{.URL}}" in http://* | https://*) true ;; *) false ;; esac
+        msg: URL must be an absolute http:// or https:// URI
+      - sh: '{{if .RCFILE}}test -f "{{.RCFILE}}"{{else}}true{{end}}'
+        msg: RCFILE {{.RCFILE | default ""}} not found
+    cmds:
+      - cadaver {{if eq .TOLERANT "true"}}-t {{end}}{{if .PROXY}}-p "{{.PROXY}}" {{end}}{{if .RCFILE}}-r "{{.RCFILE}}" {{end}}{{.FLAGS}} "{{.URL}}"
+
+  run:
+    desc: Execute cadaver commands from RCFILE against optional URL non-interactively (optional TOLERANT=true, PROXY)
+    vars:
+      TOLERANT: '{{.TOLERANT | default "false"}}'
+    requires:
+      vars:
+        - RCFILE
+        - name: TOLERANT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.RCFILE}}"
+        msg: Script file {{.RCFILE}} not found
+      - sh: '{{if .URL}}case "{{.URL}}" in http://* | https://*) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: URL must be an absolute http:// or https:// URI
+    cmds:
+      - cadaver {{if eq .TOLERANT "true"}}-t {{end}}{{if .PROXY}}-p "{{.PROXY}}" {{end}}-r "{{.RCFILE}}" {{.FLAGS}}{{if .URL}} "{{.URL}}"{{end}} </dev/null

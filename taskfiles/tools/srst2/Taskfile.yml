@@ -1,0 +1,100 @@
+version: '3'
+
+tasks:
+  doctor: srst2 --version
+
+  download:
+    desc: Download katholt/srst2 source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.2.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "srst2-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/katholt/srst2/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:conda:
+    desc: Create a new conda environment for SRST2 from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::srst2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install SRST2 from SOURCE or release tarball via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      VERSION: '{{.VERSION | default "0.2.0"}}'
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}https://github.com/katholt/srst2/archive/refs/tags/v{{.VERSION}}.tar.gz{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating SRST2 venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: SRST2 setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: setuptools numpy scipy "{{.PACKAGE}}"
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify srst2 --version reports an srst2 version on PATH
+    cmds:
+      - out=$(srst2 --version 2>&1) && case "$out" in *srst2*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify srst2 -h and getmlst.py -h print CLI usage on PATH
+    cmds:
+      - out=$(srst2 -h 2>&1) && case "$out" in *"SRST2 - Short Read Sequence Typer"*--input_pe*--output*) ;; *) false ;; esac
+      - out=$(getmlst.py -h 2>&1) && case "$out" in *--species*--repository_url*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline SRST2 synthetic gene-typing smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run SRST2 version, help, and offline gene-typing smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  getmlst:
+    desc: Download PubMLST allele FASTA and ST profiles for SPECIES via getmlst.py
+    requires:
+      vars: [SPECIES]
+    preconditions:
+      - sh: '{{if .OUT_DIR}}test -d "{{.OUT_DIR}}"{{else}}true{{end}}'
+        msg: Output directory {{.OUT_DIR | default ""}} not found
+    cmds:
+      - '{{if .OUT_DIR}}cd "{{.OUT_DIR}}" && {{end}}getmlst.py --species "{{.SPECIES}}" {{if .REPOSITORY_URL}}--repository_url "{{.REPOSITORY_URL}}" {{end}}{{if eq (.FORCE_SCHEME_NAME | default "") "true"}}--force_scheme_name {{end}}{{.FLAGS}} {{.CLI_ARGS}}'
+
+  run:
+    desc: Run SRST2 short-read MLST or gene typing writing OUTPUT-prefixed reports
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if or .INPUT_PE .INPUT_SE .PREV_OUTPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide INPUT_PE, INPUT_SE, PREV_OUTPUT, or pass read options after --
+      - sh: '{{if or .MLST_DB .GENE_DB .PREV_OUTPUT .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide MLST_DB, GENE_DB, PREV_OUTPUT, or pass database options after --
+      - sh: '{{if .MLST_DB}}test -f "{{.MLST_DB}}"{{else}}true{{end}}'
+        msg: MLST database FASTA {{.MLST_DB | default ""}} not found
+      - sh: '{{if .MLST_DEFINITIONS}}test -f "{{.MLST_DEFINITIONS}}"{{else}}true{{end}}'
+        msg: MLST definitions file {{.MLST_DEFINITIONS | default ""}} not found
+    cmds:
+      - srst2 --output "{{.OUTPUT}}" {{if .INPUT_PE}}--input_pe {{.INPUT_PE}} {{end}}{{if .INPUT_SE}}--input_se {{.INPUT_SE}} {{end}}{{if .FORWARD}}--forward "{{.FORWARD}}" {{end}}{{if .REVERSE}}--reverse "{{.REVERSE}}" {{end}}{{if eq (.MERGE_PAIRED | default "") "true"}}--merge_paired {{end}}{{if .MLST_DB}}--mlst_db "{{.MLST_DB}}" {{end}}{{if .MLST_DEFINITIONS}}--mlst_definitions "{{.MLST_DEFINITIONS}}" {{end}}{{if .MLST_DELIMITER}}--mlst_delimiter "{{.MLST_DELIMITER}}" {{end}}{{if .GENE_DB}}--gene_db {{.GENE_DB}} {{end}}{{if .PREV_OUTPUT}}--prev_output {{.PREV_OUTPUT}} {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .MIN_COVERAGE}}--min_coverage "{{.MIN_COVERAGE}}" {{end}}{{if .MAX_DIVERGENCE}}--max_divergence "{{.MAX_DIVERGENCE}}" {{end}}{{if eq (.LOG | default "") "true"}}--log {{end}}{{if eq (.SAVE_SCORES | default "") "true"}}--save_scores {{end}}{{.FLAGS}} {{.CLI_ARGS}}

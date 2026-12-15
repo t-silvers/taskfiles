@@ -1,0 +1,162 @@
+version: '3'
+
+tasks:
+  doctor: meson --version
+
+  download:source:
+    desc: Download mesonbuild/meson source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.12.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "meson-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/mesonbuild/meson/releases/download/{{.VERSION}}/meson-{{.VERSION}}.tar.gz
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install meson via uv (optional VERSION, SOURCE, PYTHON, WITH_NINJA=true)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}meson{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+      WITH_NINJA: '{{.WITH_NINJA | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - name: WITH_NINJA
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating meson venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: Meson pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"{{if eq .WITH_NINJA "true"}} ninja{{end}}'
+          PYTHON: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Meson (and its Ninja dependency) via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install meson
+    cmds:
+      - brew install {{.FLAGS}} meson
+
+  install:conda:
+    desc: Install conda-forge meson into an existing conda ENV or PREFIX (optional VERSION, WITH_NINJA=true)
+    vars:
+      WITH_NINJA: '{{.WITH_NINJA | default "false"}}'
+    requires:
+      vars:
+        - name: WITH_NINJA
+          enum: ['true', 'false']
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"meson{{if .VERSION}}={{.VERSION}}{{end}}"{{if eq .WITH_NINJA "true"}} ninja{{end}}'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify meson --version prints a semantic version string on PATH
+    cmds:
+      - out=$(meson --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify meson --help prints core build workflow subcommands on PATH
+    cmds:
+      - out=$(meson --help) && case "$out" in *setup*) ;; *) false ;; esac && case "$out" in *compile*) ;; *) false ;; esac && case "$out" in *test*) ;; *) false ;; esac && case "$out" in *install*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Meson setup, compile, test, and install smoke test on PATH (requires ninja)
+    preconditions:
+      - sh: command -v ninja
+        msg: ninja not found (required for Meson setup/compile/test smoke test)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Meson version, help, and offline build/install smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  setup:
+    desc: Configure Meson SOURCE into BUILD directory (optional PREFIX, BUILD_TYPE, RECONFIGURE=true, WIPE=true)
+    vars:
+      BUILD_TYPE: '{{.BUILD_TYPE | default "release"}}'
+    requires:
+      vars:
+        - BUILD
+        - SOURCE
+        - name: BUILD_TYPE
+          enum: [plain, debug, debugoptimized, release, minsize, custom]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/meson.build"
+        msg: meson.build not found in {{.SOURCE}}
+      - sh: test -d "{{.BUILD | clean | dir}}"
+        msg: Create BUILD parent directory {{.BUILD | clean | dir}} first
+      - sh: '{{if or (eq (.RECONFIGURE | default "") "true") (eq (.WIPE | default "") "true")}}test -d "{{.BUILD | clean}}"{{else}}test ! -e "{{.BUILD | clean}}" && test ! -L "{{.BUILD | clean}}"{{end}}'
+        msg: '{{if or (eq (.RECONFIGURE | default "") "true") (eq (.WIPE | default "") "true")}}Existing BUILD directory {{.BUILD}} not found for reconfigure/wipe{{else}}Refusing existing BUILD path {{.BUILD}} (set RECONFIGURE=true or WIPE=true){{end}}'
+      - sh: '{{if .PREFIX}}test "{{.BUILD | clean}}" != "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: BUILD and PREFIX must be different directories
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - meson setup {{if .PREFIX}}--prefix "$(CDPATH='' cd -- "{{.PREFIX | default "" | clean | dir}}" && pwd)/{{.PREFIX | default "" | clean | base}}" {{end}}--buildtype "{{.BUILD_TYPE}}" {{if eq (.RECONFIGURE | default "") "true"}}--reconfigure {{end}}{{if eq (.WIPE | default "") "true"}}--wipe {{end}}{{.FLAGS}} "{{.BUILD}}" "{{.SOURCE}}"
+
+  configure:
+    desc: Inspect or update build options in an already configured Meson BUILD directory
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/meson-private/coredata.dat"
+        msg: Meson build metadata not found in {{.BUILD}}; run setup first
+    cmds:
+      - meson configure "{{.BUILD}}" {{.FLAGS}} {{.CLI_ARGS}}
+
+  compile:
+    desc: Compile targets in an already configured Meson BUILD directory (optional JOBS, CLEAN=true, VERBOSE=true, TARGETS)
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/build.ninja" || test -f "{{.BUILD}}/meson-private/coredata.dat"
+        msg: Meson build directory {{.BUILD}} not configured; run setup first
+    cmds:
+      - meson compile -C "{{.BUILD}}" {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{if eq (.CLEAN | default "") "true"}}--clean {{end}}{{if eq (.VERBOSE | default "") "true"}}--verbose {{end}}{{.FLAGS}} {{.TARGETS}}
+
+  test:project:
+    desc: Run the project test suite in configured Meson BUILD directory (optional SUITE, VERBOSE=true, RERUN_FAILED=true)
+    vars:
+      PRINT_ERRORLOGS: '{{.PRINT_ERRORLOGS | default "true"}}'
+    requires:
+      vars:
+        - BUILD
+        - name: PRINT_ERRORLOGS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.BUILD}}/meson-private/coredata.dat"
+        msg: Meson build metadata not found in {{.BUILD}}; run setup first
+    cmds:
+      - meson test -C "{{.BUILD}}" {{if eq .PRINT_ERRORLOGS "true"}}--print-errorlogs {{end}}{{if .SUITE}}--suite "{{.SUITE}}" {{end}}{{if eq (.VERBOSE | default "") "true"}}--verbose {{end}}{{if eq (.RERUN_FAILED | default "") "true"}}--rerun-failed {{end}}{{.FLAGS}}
+
+  install:project:
+    desc: Install targets from configured Meson BUILD directory (optional DESTDIR, NO_REBUILD=true, DRY_RUN=true)
+    requires:
+      vars: [BUILD]
+    preconditions:
+      - sh: test -f "{{.BUILD}}/meson-private/coredata.dat"
+        msg: Meson build metadata not found in {{.BUILD}}; run setup first
+      - sh: '{{if .DESTDIR}}test -d "{{.DESTDIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create DESTDIR parent directory {{.DESTDIR | default "" | clean | dir}} first
+    cmds:
+      - meson install -C "{{.BUILD}}" {{if .DESTDIR}}--destdir "{{.DESTDIR}}" {{end}}{{if eq (.NO_REBUILD | default "") "true"}}--no-rebuild {{end}}{{if eq (.DRY_RUN | default "") "true"}}--dry-run {{end}}{{.FLAGS}}

@@ -1,0 +1,73 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - 'out=$(open 2>&1 || true) && case "$out" in *"Usage: open "*) ;; *) false ;; esac'
+
+  test:help:
+    desc: Verify macOS open prints LaunchServices usage and core flags on PATH
+    platforms: [darwin]
+    cmds:
+      - 'out=$(open 2>&1 || true) && case "$out" in *"Usage: open "*-a*-b*-R*) ;; *) false ;; esac'
+
+  test:
+    desc: Run macOS open CLI verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:help
+
+  file:
+    desc: Open TARGET (file, directory, or URL, or targets after --) with default macOS LaunchServices handler
+    platforms: [darwin]
+    preconditions:
+      - sh: '{{if or .TARGET .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide TARGET or one or more paths/URLs after --
+    cmds:
+      - open {{if eq (.BACKGROUND | default "") "true"}}-g {{end}}{{if eq (.HIDE | default "") "true"}}-j {{end}}{{if eq (.FRESH | default "") "true"}}-F {{end}}{{if eq (.NEW | default "") "true"}}-n {{end}}{{if eq (.WAIT | default "") "true"}}-W {{end}}{{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}{{if .ARGS}} --args {{.ARGS}}{{end}}
+
+  url:
+    desc: Open URL explicitly via macOS LaunchServices (-u; optional APP, BUNDLE, BACKGROUND=true)
+    platforms: [darwin]
+    requires:
+      vars: [URL]
+    preconditions:
+      - sh: '{{if and .APP .BUNDLE}}false{{else}}true{{end}}'
+        msg: Set at most one of APP or BUNDLE
+    cmds:
+      - open {{if .APP}}-a "{{.APP}}" {{end}}{{if .BUNDLE}}-b "{{.BUNDLE}}" {{end}}{{if eq (.BACKGROUND | default "") "true"}}-g {{end}}{{if eq (.NEW | default "") "true"}}-n {{end}}{{.FLAGS}} -u "{{.URL}}"
+
+  app:
+    desc: Launch macOS APP or open TARGET (or paths after --) with APP (-a)
+    platforms: [darwin]
+    requires:
+      vars: [APP]
+    cmds:
+      - open -a "{{.APP}}" {{if eq (.BACKGROUND | default "") "true"}}-g {{end}}{{if eq (.HIDE | default "") "true"}}-j {{end}}{{if eq (.FRESH | default "") "true"}}-F {{end}}{{if eq (.NEW | default "") "true"}}-n {{end}}{{if eq (.WAIT | default "") "true"}}-W {{end}}{{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}{{if .ARGS}} --args {{.ARGS}}{{end}}
+
+  bundle:
+    desc: Launch macOS application by BUNDLE identifier or open TARGET (or paths after --) with it (-b)
+    platforms: [darwin]
+    requires:
+      vars: [BUNDLE]
+    cmds:
+      - open -b "{{.BUNDLE}}" {{if eq (.BACKGROUND | default "") "true"}}-g {{end}}{{if eq (.HIDE | default "") "true"}}-j {{end}}{{if eq (.FRESH | default "") "true"}}-F {{end}}{{if eq (.NEW | default "") "true"}}-n {{end}}{{if eq (.WAIT | default "") "true"}}-W {{end}}{{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}{{if .ARGS}} --args {{.ARGS}}{{end}}
+
+  reveal:
+    desc: Reveal TARGET (or paths after --) in macOS Finder (-R)
+    platforms: [darwin]
+    preconditions:
+      - sh: '{{if or .TARGET .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide TARGET or one or more paths after --
+    cmds:
+      - open -R {{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  editor:
+    desc: Open TARGET (or paths after --) in default macOS text editor (-t) or TextEdit (TEXTEDIT=true)
+    platforms: [darwin]
+    preconditions:
+      - sh: '{{if or .TARGET .CLI_ARGS}}true{{else}}false{{end}}'
+        msg: Provide TARGET or one or more paths after --
+    cmds:
+      - open {{if eq (.TEXTEDIT | default "") "true"}}-e{{else}}-t{{end}} {{if eq (.WAIT | default "") "true"}}-W {{end}}{{.FLAGS}}{{if .TARGET}} "{{.TARGET}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}

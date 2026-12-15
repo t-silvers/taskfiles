@@ -1,0 +1,37 @@
+version: '3'
+
+tasks:
+  doctor: apm --version
+
+  install:
+    desc: Install APM dependencies
+    cmds:
+      - apm install {{.FLAGS}}
+
+  check:
+    desc: Verify frozen APM lockfile and audit packages
+    cmds:
+      - apm install --frozen
+      - apm audit --ci
+
+  audit:
+    desc: Audit installed APM packages and lockfile integrity
+    cmds:
+      - apm audit {{.FLAGS}}
+
+  update:
+    desc: Update APM dependencies
+    interactive: true
+    cmds:
+      - apm update {{.FLAGS}}
+
+  outdated:
+    desc: Check locked APM dependencies for newer upstream versions
+    cmds:
+      - apm outdated {{.FLAGS}}
+
+  list:
+    desc: List deployed agent configuration files and owning APM packages
+    silent: true
+    cmds:
+      - apm list {{.FLAGS}}

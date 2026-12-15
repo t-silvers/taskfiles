@@ -1,0 +1,146 @@
+# Note: navi is slated for retirement and replacement by ezlo.
+version: '3'
+
+tasks:
+  doctor: navi --version
+
+  download:
+    desc: Download denisidoro/navi prebuilt Linux/Android release tarball for VERSION and TARGET to OUTPUT (use Homebrew, MacPorts, or Cargo on macOS)
+    vars:
+      VERSION: '{{.VERSION | default "2.24.0"}}'
+      TARGET: '{{.TARGET | default (eq ARCH "arm64" | ternary "aarch64-unknown-linux-gnu" "x86_64-unknown-linux-musl")}}'
+      OUTPUT: '{{.OUTPUT | default (printf "navi-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - aarch64-linux-android
+            - aarch64-unknown-linux-gnu
+            - armv7-linux-androideabi
+            - armv7-unknown-linux-musleabihf
+            - x86_64-unknown-linux-musl
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/denisidoro/navi/releases/download/v{{.VERSION}}/navi-v{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted navi binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: navi
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/navi'
+
+  install:homebrew:
+    desc: Install navi via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} navi
+
+  install:macports:
+    desc: Install navi via MacPorts
+    cmds:
+      - port install {{.FLAGS}} navi
+
+  install:cargo:
+    desc: Install navi from crates.io via cargo (optional VERSION)
+    cmds:
+      - cargo install --locked {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} navi
+
+  test:version:
+    desc: Verify navi --version reports a semantic version string on PATH
+    cmds:
+      - out=$(navi --version) && case "$out" in "navi "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify navi --help prints core flags and subcommands on PATH
+    cmds:
+      - out=$(navi --help) && case "$out" in *--path*--print*--best-match*widget*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline cheatsheet query and shell widget smoke test with navi on PATH (requires fzf or sk)
+    preconditions:
+      - sh: command -v fzf || command -v sk
+        msg: fzf or sk (skim) is required on PATH for navi smoke test
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run navi version, help, and offline cheatsheet smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  browse:
+    desc: Interactively browse cheatsheets and print selected snippet without executing (optional CHEAT_PATH, QUERY, FINDER, TAG_RULES, PREVENT_INTERPOLATION)
+    interactive: true
+    silent: true
+    vars:
+      PREVENT_INTERPOLATION: '{{.PREVENT_INTERPOLATION | default "false"}}'
+    requires:
+      vars:
+        - name: PREVENT_INTERPOLATION
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FINDER}}case "{{.FINDER}}" in fzf|skim) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: FINDER must be fzf or skim (got {{.FINDER | default ""}})
+    cmds:
+      - navi --print {{if eq .PREVENT_INTERPOLATION "true"}}--prevent-interpolation {{end}}{{if .CHEAT_PATH}}--path "{{.CHEAT_PATH}}" {{end}}{{if .QUERY}}--query "{{.QUERY}}" {{end}}{{if .FINDER}}--finder "{{.FINDER}}" {{end}}{{if .TAG_RULES}}--tag-rules "{{.TAG_RULES}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  best-match:
+    desc: Print best-matching cheatsheet snippet for QUERY without executing (optional CHEAT_PATH, FINDER, TAG_RULES, PREVENT_INTERPOLATION)
+    silent: true
+    vars:
+      PREVENT_INTERPOLATION: '{{.PREVENT_INTERPOLATION | default "true"}}'
+    requires:
+      vars:
+        - QUERY
+        - name: PREVENT_INTERPOLATION
+          enum: ['true', 'false']
+    preconditions:
+      - sh: '{{if .FINDER}}case "{{.FINDER}}" in fzf|skim) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: FINDER must be fzf or skim (got {{.FINDER | default ""}})
+    cmds:
+      - navi --print --best-match {{if eq .PREVENT_INTERPOLATION "true"}}--prevent-interpolation {{end}}{{if .CHEAT_PATH}}--path "{{.CHEAT_PATH}}" {{end}}{{if .FINDER}}--finder "{{.FINDER}}" {{end}}{{if .TAG_RULES}}--tag-rules "{{.TAG_RULES}}" {{end}}--query "{{.QUERY}}" {{.FLAGS}}
+
+  repo:add:
+    desc: Import cheatsheets from Git repository REPO (e.g. denisidoro/cheats)
+    requires:
+      vars: [REPO]
+    cmds:
+      - navi repo add {{.FLAGS}} -- "{{.REPO}}"
+
+  repo:browse:
+    desc: Interactively browse and import featured community cheatsheet repositories
+    interactive: true
+    cmds:
+      - navi repo browse {{.FLAGS}}
+
+  info:
+    desc: Print navi path or example for ITEM (cheats-path, config-path, cheats-example, or config-example)
+    silent: true
+    vars:
+      ITEM: '{{.ITEM | default "cheats-path"}}'
+    requires:
+      vars:
+        - name: ITEM
+          enum: [cheats-example, cheats-path, config-path, config-example]
+    cmds:
+      - navi info "{{.ITEM}}"
+
+  widget:
+    desc: Emit navi shell widget integration script for SHELL_NAME (bash, zsh, fish, elvish, nushell, or power-shell)
+    silent: true
+    vars:
+      SHELL_NAME: '{{.SHELL_NAME | default "zsh"}}'
+    requires:
+      vars:
+        - name: SHELL_NAME
+          enum: [bash, zsh, fish, elvish, nushell, power-shell]
+    cmds:
+      - navi widget "{{.SHELL_NAME}}"

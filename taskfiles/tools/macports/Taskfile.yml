@@ -1,0 +1,220 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - port version
+
+  download:pkg:
+    desc: Download MacPorts macOS .pkg installer for VERSION and MACOS release (e.g. 15-Sequoia) to OUTPUT
+    platforms: [darwin]
+    vars:
+      VERSION: '{{.VERSION | default "2.12.7"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "MacPorts-%s-%s.pkg" .VERSION .MACOS)}}'
+    requires:
+      vars: [MACOS]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/macports/macports-base/releases/download/v{{.VERSION}}/MacPorts-{{.VERSION}}-{{.MACOS}}.pkg
+
+  download:source:
+    desc: Download MacPorts base source tarball for VERSION to OUTPUT
+    platforms: [darwin]
+    vars:
+      VERSION: '{{.VERSION | default "2.12.7"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "MacPorts-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/macports/macports-base/releases/download/v{{.VERSION}}/MacPorts-{{.VERSION}}.tar.bz2
+
+  test:version:
+    desc: Verify port version prints a MacPorts version header on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(port version) && case "$out" in Version:*[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify port help prints MacPorts CLI usage non-interactively on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(MANPAGER=cat PAGER=cat port help) && case "$out" in *port*) ;; *) false ;; esac
+
+  test:
+    desc: Run MacPorts version and help verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  diagnose:
+    desc: Check MacPorts installation and macOS environment for configuration issues (optional QUIET=true)
+    platforms: [darwin]
+    cmds:
+      - port diagnose {{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}}
+
+  selfupdate:
+    desc: Update MacPorts base and sync the local ports tree (set SUDO=false for user-owned prefix)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port selfupdate {{.FLAGS}}'
+
+  sync:
+    desc: Sync the local MacPorts ports tree without rebuilding MacPorts base (set SUDO=false for user-owned prefix)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port sync {{.FLAGS}}'
+
+  outdated:
+    desc: List installed MacPorts ports with newer versions available
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - port outdated {{.FLAGS}}
+
+  installed:
+    desc: List installed MacPorts ports (optional PORTS filter)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - port installed {{.FLAGS}} {{.PORTS}}
+
+  inactive:
+    desc: List inactive installed MacPorts ports
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - port installed inactive {{.FLAGS}}
+
+  search:
+    desc: Search MacPorts ports catalog matching QUERY
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [QUERY]
+    cmds:
+      - port search {{.FLAGS}} -- {{.QUERY | default "" | shellQuote}}
+
+  info:
+    desc: Display metadata for MacPorts PORTS
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [PORTS]
+    cmds:
+      - port info {{.FLAGS}} {{.PORTS}}
+
+  install:
+    desc: Install MacPorts PORTNAME with optional VARIANTS (set SUDO=false for user-owned prefix)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - PORTNAME
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port install {{.FLAGS}} {{.PORTNAME}}{{if .VARIANTS}} {{.VARIANTS}}{{end}}'
+
+  upgrade:
+    desc: Upgrade MacPorts PORTS (defaults to outdated; set SUDO=false for user-owned prefix)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      PORTS: '{{.PORTS | default "outdated"}}'
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port upgrade {{.FLAGS}} {{.PORTS}}'
+
+  clean:
+    desc: Clean MacPorts work files for PORTS (defaults to installed; set ALL=true for --all, SUDO=false for user-owned prefix)
+    platforms: [darwin]
+    interactive: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+      PORTS: '{{.PORTS | default .PORTNAME | default "installed"}}'
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port clean {{if eq .ALL "true"}}--all {{end}}{{.FLAGS}} {{.PORTS}}'
+
+  uninstall:
+    desc: Uninstall MacPorts PORTNAME (optional VERSION; refuses bulk pseudo-ports and prompts before removal)
+    platforms: [darwin]
+    interactive: true
+    prompt: Uninstall MacPorts port {{.PORTNAME}}{{if .VERSION}} @{{.VERSION}}{{end}}?
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - PORTNAME
+        - name: SUDO
+          enum: ['true', 'false']
+    preconditions:
+      - sh: |
+          for p in {{.PORTNAME}}; do
+            case "$p" in
+              all | installed | active | requested | unrequested | leaves | outdated) exit 1 ;;
+            esac
+          done
+        msg: Refusing bulk pseudo-port in uninstall; pass an explicit PORTNAME or use uninstall:inactive
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port uninstall {{.FLAGS}} {{.PORTNAME}}{{if .VERSION}} @{{.VERSION}}{{end}}'
+
+  uninstall:inactive:
+    desc: Preview and uninstall all inactive MacPorts port versions
+    platforms: [darwin]
+    interactive: true
+    prompt: Uninstall all inactive MacPorts ports?
+    deps: [inactive]
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port uninstall {{.FLAGS}} inactive'
+
+  reclaim:
+    desc: Interactively reclaim disk space by removing inactive MacPorts ports and stale distfiles
+    platforms: [darwin]
+    interactive: true
+    prompt: Run port reclaim to review and remove unused MacPorts files?
+    vars:
+      SUDO: '{{.SUDO | default "true"}}'
+    requires:
+      vars:
+        - name: SUDO
+          enum: ['true', 'false']
+    cmds:
+      - '{{if eq .SUDO "true"}}sudo {{end}}port reclaim {{.FLAGS}}'

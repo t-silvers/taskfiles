@@ -1,0 +1,97 @@
+version: '3'
+
+tasks:
+  doctor:
+    platforms: [darwin]
+    cmds:
+      - xcode-select --version && xcode-select -p
+
+  install:clt:
+    desc: Launch Apple's macOS Xcode Command Line Tools installer dialog (skips when CLT receipt is installed)
+    platforms: [darwin]
+    interactive: true
+    status:
+      - pkgutil --pkg-info=com.apple.pkg.CLTools_Executables
+    cmds:
+      - xcode-select --install
+
+  test:version:
+    desc: Verify macOS xcode-select --version reports a version banner on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(xcode-select --version) && case "$out" in "xcode-select version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify macOS xcode-select --help lists core developer directory flags on PATH
+    platforms: [darwin]
+    cmds:
+      - out=$(xcode-select --help 2>&1) && case "$out" in *--print-path*--switch*--install* | *--print-path*--install*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Verify active macOS developer directory and SDK path resolve to existing directories
+    platforms: [darwin]
+    cmds:
+      - dev_dir=$(xcode-select -p) && test -d "$dev_dir"
+      - sdk_dir=$(xcrun --show-sdk-path) && test -d "$sdk_dir"
+
+  test:
+    desc: Run macOS xcode-select and xcrun read-only verification tests
+    platforms: [darwin]
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  path:
+    desc: Print the active macOS developer directory via xcode-select -p
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - xcode-select -p
+
+  clt:version:
+    desc: Print installed macOS Xcode Command Line Tools package receipt metadata via pkgutil
+    platforms: [darwin]
+    silent: true
+    preconditions:
+      - sh: pkgutil --pkg-info=com.apple.pkg.CLTools_Executables
+        msg: Xcode Command Line Tools receipt com.apple.pkg.CLTools_Executables not found
+    cmds:
+      - pkgutil --pkg-info=com.apple.pkg.CLTools_Executables
+
+  sdk:path:
+    desc: Print the active macOS SDK directory path via xcrun (optional SDK, e.g. macosx or iphoneos)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - xcrun {{if .SDK}}--sdk "{{.SDK}}" {{end}}--show-sdk-path
+
+  sdk:version:
+    desc: Print the active macOS SDK version via xcrun (optional SDK)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - xcrun {{if .SDK}}--sdk "{{.SDK}}" {{end}}--show-sdk-version
+
+  find:
+    desc: Print the resolved path for macOS developer TOOL (e.g. clang, git, lldb) via xcrun (optional SDK)
+    platforms: [darwin]
+    silent: true
+    requires:
+      vars: [TOOL]
+    cmds:
+      - xcrun {{if .SDK}}--sdk "{{.SDK}}" {{end}}--find "{{.TOOL}}"
+
+  version:
+    desc: Print full Xcode IDE version and build number via xcodebuild -version (requires full Xcode.app)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - xcodebuild -version
+
+  sdks:
+    desc: List installed Xcode SDKs via xcodebuild -showsdks (requires full Xcode.app)
+    platforms: [darwin]
+    silent: true
+    cmds:
+      - xcodebuild -showsdks

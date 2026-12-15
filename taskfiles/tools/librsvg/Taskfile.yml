@@ -1,0 +1,108 @@
+version: '3'
+
+tasks:
+  doctor: rsvg-convert --version
+
+  download:
+    desc: Download GNOME librsvg release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.63.4"}}'
+      MAJOR_MINOR: '{{printf "%s.%s" (index (.VERSION | splitList ".") 0) (index (.VERSION | splitList ".") 1)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "librsvg-%s.tar.xz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://download.gnome.org/sources/librsvg/{{.MAJOR_MINOR}}/librsvg-{{.VERSION}}.tar.xz
+
+  install:build:
+    desc: Build and install librsvg and rsvg-convert from extracted SOURCE into new PREFIX via Meson, Ninja, and Cargo
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      TESTS: '{{.TESTS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: TESTS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v meson
+        msg: meson not found
+      - sh: command -v ninja
+        msg: ninja not found
+      - sh: command -v cargo
+        msg: cargo not found
+      - sh: command -v cargo-cbuild
+        msg: cargo-c (cargo-cbuild) not found
+      - sh: test -f "{{.SOURCE}}/meson.build"
+        msg: librsvg meson.build not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .PKG_CONFIG_PATH}}PKG_CONFIG_PATH="{{.PKG_CONFIG_PATH}}" {{end}}{{if .MESON_FLAGS}}MESON_FLAGS={{.MESON_FLAGS | shellQuote}} {{end}}TESTS="{{.TESTS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}" "{{.JOBS}}"'
+
+  install:homebrew:
+    desc: Install librsvg and rsvg-convert via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} librsvg
+
+  install:conda:
+    desc: Install conda-forge librsvg into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"librsvg{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify rsvg-convert --version reports a librsvg version string on PATH
+    cmds:
+      - out=$(rsvg-convert --version) && case "$out" in "rsvg-convert version "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify rsvg-convert --help lists core output and format options on PATH
+    cmds:
+      - out=$(rsvg-convert --help) && case "$out" in *--format*--output* | *--output*--format*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional rsvg-convert SVG-to-PNG and SVG-to-SVG rendering smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all librsvg rsvg-convert version, help, and rendering smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  convert:
+    desc: Convert SVG INPUT to OUTPUT via rsvg-convert (FORMAT png, pdf, ps, eps, svg; optional WIDTH, HEIGHT, DPI, ZOOM, BACKGROUND, KEEP_ASPECT, EXPORT_ID, STYLESHEET)
+    vars:
+      FORMAT: '{{.FORMAT | default "png"}}'
+      KEEP_ASPECT: '{{.KEEP_ASPECT | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: FORMAT
+          enum: [png, pdf, pdf1.7, pdf1.6, pdf1.5, pdf1.4, ps, eps, svg]
+        - name: KEEP_ASPECT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input SVG {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if .STYLESHEET}}test -f "{{.STYLESHEET}}"{{else}}true{{end}}'
+        msg: CSS stylesheet {{.STYLESHEET | default ""}} not found
+    cmds:
+      - rsvg-convert --format "{{.FORMAT}}" {{if .WIDTH}}--width "{{.WIDTH}}" {{end}}{{if .HEIGHT}}--height "{{.HEIGHT}}" {{end}}{{if .DPI}}--dpi-x "{{.DPI}}" --dpi-y "{{.DPI}}" {{end}}{{if .ZOOM}}--zoom "{{.ZOOM}}" {{end}}{{if eq .KEEP_ASPECT "true"}}--keep-aspect-ratio {{end}}{{if .BACKGROUND}}--background-color "{{.BACKGROUND}}" {{end}}{{if .EXPORT_ID}}--export-id "{{.EXPORT_ID}}" {{end}}{{if .STYLESHEET}}--stylesheet "{{.STYLESHEET}}" {{end}}{{.FLAGS}} --output "{{.OUTPUT}}" -- "{{.INPUT}}"

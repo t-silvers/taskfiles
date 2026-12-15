@@ -1,0 +1,113 @@
+version: '3'
+
+tasks:
+  doctor: falco --version
+
+  download:
+    desc: Download smithlabcode/falco source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.4"}}'
+      ASSET: '{{if hasPrefix "1." .VERSION}}falco-{{.VERSION}}.tar.gz{{else}}falco-{{.VERSION}}-Source.tar.gz{{end}}'
+      OUTPUT: '{{.OUTPUT | default .ASSET}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/smithlabcode/falco/releases/download/v{{.VERSION}}/{{.ASSET}}
+
+  download:prebuilt:
+    desc: Download prebuilt smithlabcode/falco tarball for VERSION and PLATFORM (Linux or macOS) to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.4"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}macOS{{else}}Linux{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "falco-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [Linux, macOS]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/smithlabcode/falco/releases/download/v{{.VERSION}}/falco-{{.VERSION}}-{{.PLATFORM}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt Falco SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/falco"
+        msg: Prebuilt Falco binary {{.SOURCE}}/bin/falco not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:build:
+    desc: Build and install Falco from extracted SOURCE (v2 CMake or v1 Autotools) into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt" || test -f "{{.SOURCE}}/configure"
+        msg: Falco source (CMakeLists.txt or configure) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}JOBS="{{.JOBS | default "1"}}" USE_ISAL="{{.USE_ISAL}}" USE_MMAP="{{.USE_MMAP}}" ENABLE_HTS="{{.ENABLE_HTS}}" {{if .CMAKE_FLAGS}}CMAKE_FLAGS={{.CMAKE_FLAGS | shellQuote}} {{end}}{{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda falco into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"falco{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Falco via Homebrew Bio (brewsci/bio/falco; avoids core Fastly VCL falco)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/falco
+
+  test:version:
+    desc: Verify falco --version prints a version string on PATH
+    cmds:
+      - out=$(falco --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify falco --help prints CLI usage on PATH
+    cmds:
+      - out=$(falco --help) && case "$out" in *[Ff]alco* | *OUTDIR* | *outdir*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional Falco FASTQ quality control smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Falco version, CLI help, and FASTQ QC smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Run Falco quality control on sequencing INPUT (FASTQ/SAM/BAM) into OUTDIR
+    requires:
+      vars: [INPUT, OUTDIR]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input sequencing file {{.INPUT}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create output parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: Falco config file {{.CONFIG | default ""}} not found
+    cmds:
+      - falco -o "{{.OUTDIR}}" {{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}} "{{.INPUT}}"

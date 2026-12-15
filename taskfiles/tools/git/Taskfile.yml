@@ -1,0 +1,161 @@
+version: '3'
+
+tasks:
+  doctor: git --version
+
+  config:list:
+    desc: List Git configuration entries with their source files
+    silent: true
+    cmds:
+      - git config --list --show-origin {{.FLAGS}}
+
+  status:
+    desc: Print short Git working tree status with branch info
+    silent: true
+    preconditions:
+      - sh: git rev-parse --is-inside-work-tree
+        msg: Not inside a Git working tree
+    cmds:
+      - git status -sb {{.FLAGS}}
+
+  status:clean:
+    desc: Verify the current directory is a clean Git working tree
+    preconditions:
+      - sh: git rev-parse --is-inside-work-tree
+        msg: Not inside a Git working tree
+      - sh: test -z "$(git status --porcelain)"
+        msg: Git working tree has uncommitted changes
+
+  ls-remote:
+    desc: List references in remote repository REPO
+    requires:
+      vars: [REPO]
+    cmds:
+      - git ls-remote {{.FLAGS}} -- "{{.REPO}}" {{if .REF}}"{{.REF}}"{{end}}
+
+  ls-remote:sha:
+    desc: Print commit SHA for REPO at REF (defaults to HEAD)
+    silent: true
+    vars:
+      REF: '{{.REF | default "HEAD"}}'
+      OUT:
+        sh: git ls-remote --exit-code -- "{{.REPO}}" "{{.REF}}"
+    requires:
+      vars: [REPO]
+    cmds:
+      - printf '%s\n' '{{.OUT | splitList "\t" | first}}'
+
+  add:
+    desc: Stage file contents into the Git index (PATHSPEC defaults to .)
+    vars:
+      PATHSPEC: '{{.PATHSPEC | default "."}}'
+    cmds:
+      - git add {{.FLAGS}} {{.PATHSPEC}}
+
+  commit:
+    desc: Record staged changes to the repository with commit message MSG
+    requires:
+      vars: [MSG]
+    cmds:
+      - git commit {{.FLAGS}} -m {{.MSG | shellQuote}}
+
+  commit:fixup:
+    desc: Create a fixup commit targeting COMMIT for later autosquash
+    requires:
+      vars: [COMMIT]
+    cmds:
+      - git commit {{.FLAGS}} --fixup "{{.COMMIT}}"
+
+  rebase:interactive:
+    desc: Interactively rebase commits onto BASE with autosquash enabled
+    interactive: true
+    requires:
+      vars: [BASE]
+    deps: [status:clean]
+    cmds:
+      - git rebase -i --autosquash {{.FLAGS}} "{{.BASE}}"
+
+  rebase:autosquash:
+    desc: Non-interactively autosquash fixup and squash commits onto BASE
+    prompt: Autosquash fixup/squash commits onto {{.BASE}}?
+    env:
+      GIT_SEQUENCE_EDITOR: ':'
+    requires:
+      vars: [BASE]
+    deps: [status:clean]
+    cmds:
+      - git rebase -i --autosquash {{.FLAGS}} "{{.BASE}}"
+
+  squash:since:
+    desc: Squash all commits after BASE (exclusive, e.g. main) into one commit with MSG
+    prompt: Squash all commits after {{.BASE}} into one commit?
+    requires:
+      vars: [BASE, MSG]
+    preconditions:
+      - sh: git rev-parse --verify "{{.BASE}}^{commit}"
+        msg: Commit {{.BASE}} not found (cannot squash past root commit)
+    deps: [status:clean]
+    cmds:
+      - git reset --soft "{{.BASE}}"
+      - git commit -m {{.MSG | shellQuote}}
+
+  squash:last:
+    desc: Squash the last N commits into one commit with MSG
+    requires:
+      vars: [N, MSG]
+    cmds:
+      - task: squash:since
+        vars:
+          BASE: HEAD~{{.N}}
+          MSG: '{{.MSG}}'
+
+  squash:from:
+    desc: Squash all commits from COMMIT (inclusive) through HEAD into one commit with MSG
+    requires:
+      vars: [COMMIT, MSG]
+    cmds:
+      - task: squash:since
+        vars:
+          BASE: '{{.COMMIT}}~1'
+          MSG: '{{.MSG}}'
+
+  pull:
+    desc: Fetch from and integrate with a remote repository
+    cmds:
+      - git pull {{.FLAGS}}
+
+  pull:ff-only:
+    desc: Pull remote updates only when fast-forward is possible
+    cmds:
+      - task: pull
+        vars: { FLAGS: --ff-only }
+
+  push:
+    desc: Push local commits to the remote repository
+    cmds:
+      - git push {{.FLAGS}}
+
+  commit-push:
+    desc: Stage all changes, commit with MSG, pull, and push
+    requires:
+      vars: [MSG]
+    cmds:
+      - task: add
+      - task: commit
+        vars: { MSG: '{{.MSG}}' }
+      - task: pull
+      - task: push
+
+  push:first:
+    desc: Stage, commit, attach origin REMOTE, and push the initial branch
+    vars:
+      BRANCH: '{{.BRANCH | default "main"}}'
+      MSG: '{{.MSG | default "Initial commit"}}'
+    requires:
+      vars: [REMOTE]
+    cmds:
+      - task: add
+      - task: commit
+        vars: { MSG: '{{.MSG}}' }
+      - git remote add origin "{{.REMOTE}}"
+      - git push -u origin "{{.BRANCH}}"

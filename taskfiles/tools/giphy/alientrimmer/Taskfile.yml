@@ -1,0 +1,111 @@
+version: '3'
+
+tasks:
+  doctor: command -v AlienTrimmer || command -v alientrimmer
+
+  download:
+    desc: Download AlienTrimmer source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "AlienTrimmer-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FAlienTrimmer/repository/archive.tar.gz
+
+  install:build:
+    desc: Compile AlienTrimmer JAR and POSIX wrapper from SOURCE into new PREFIX (requires JDK >= 11)
+    vars:
+      JAR: '{{.JAR | default "jar"}}'
+      JAVAC: '{{.JAVAC | default "javac"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.JAR}}"
+        msg: Java archive tool {{.JAR}} not found
+      - sh: test -f "{{.SOURCE}}/src/AlienTrimmer.java"
+        msg: AlienTrimmer source (src/AlienTrimmer.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" JAR="{{.JAR}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" "{{.TASKFILE_DIR}}/../install-jar.sh" AlienTrimmer "{{.SOURCE}}" "{{.PREFIX}}" src/AlienTrimmer.java
+
+  install:native:
+    desc: Compile GraalVM native AlienTrimmer binary from SOURCE into new PREFIX
+    vars:
+      JAVAC: '{{.JAVAC | default "javac"}}'
+      NATIVE_IMAGE: '{{.NATIVE_IMAGE | default "native-image"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.NATIVE_IMAGE}}"
+        msg: GraalVM native-image {{.NATIVE_IMAGE}} not found
+      - sh: test -f "{{.SOURCE}}/src/AlienTrimmer.java"
+        msg: AlienTrimmer source (src/AlienTrimmer.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" NATIVE_IMAGE="{{.NATIVE_IMAGE}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" FLAGS="{{.FLAGS}}" "{{.TASKFILE_DIR}}/../install-native.sh" AlienTrimmer "{{.SOURCE}}" "{{.PREFIX}}" src/AlienTrimmer.java
+
+  install:conda:
+    desc: Install Bioconda alientrimmer into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"alientrimmer{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:
+    desc: Run functional adapter-trimming smoke test (optional PREFIX/BIN_DIR or PATH; set BIN=alientrimmer for Bioconda)
+    vars:
+      BIN_PREFIX: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/{{else if .PREFIX}}{{.PREFIX | clean}}/bin/{{end}}'
+      BIN: '{{.BIN | default "AlienTrimmer"}}'
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh" "{{.BIN_PREFIX}}{{.BIN}}"'
+
+  trim:se:
+    desc: Trim single-end FASTQ INPUT against alien file ALIENS to OUTPUT basename
+    vars:
+      BIN: '{{.BIN | default "AlienTrimmer"}}'
+    requires:
+      vars: [ALIENS, INPUT, OUTPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ {{.INPUT}} not found
+      - sh: test -f "{{.ALIENS}}"
+        msg: Alien sequences file {{.ALIENS}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - '"{{.BIN}}" -i "{{.INPUT}}" -a "{{.ALIENS}}" -o "{{.OUTPUT}}" {{.FLAGS}}'
+
+  trim:pe:
+    desc: Trim paired-end FASTQ R1 and R2 against ALIENS (or ALIENS_R1/ALIENS_R2) to OUTPUT basename
+    vars:
+      BIN: '{{.BIN | default "AlienTrimmer"}}'
+    requires:
+      vars: [OUTPUT, R1, R2]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Input R1 FASTQ {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Input R2 FASTQ {{.R2}} not found
+      - sh: '{{if and .ALIENS .ALIENS_R1}}false{{else if .ALIENS}}test -f "{{.ALIENS}}"{{else if .ALIENS_R1}}test -f "{{.ALIENS_R1}}"{{else}}false{{end}}'
+        msg: Provide exactly one existing ALIENS or ALIENS_R1 file
+      - sh: '{{if .ALIENS_R2}}test -f "{{.ALIENS_R2}}"{{else}}true{{end}}'
+        msg: Alien R2 sequences file {{.ALIENS_R2 | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - '"{{.BIN}}" -1 "{{.R1}}" -2 "{{.R2}}" {{if .ALIENS}}-a "{{.ALIENS}}" {{end}}{{if .ALIENS_R1}}--a1 "{{.ALIENS_R1}}" {{end}}{{if .ALIENS_R2}}--a2 "{{.ALIENS_R2}}" {{end}}-o "{{.OUTPUT}}" {{.FLAGS}}'

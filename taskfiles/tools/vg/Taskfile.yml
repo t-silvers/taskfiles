@@ -1,0 +1,187 @@
+version: '3'
+
+tasks:
+  doctor: vg version
+
+  download:prebuilt:
+    desc: Download prebuilt static Linux vg binary for VERSION and ARCH to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.79.0"}}'
+      ARCH: '{{.ARCH | default ARCH}}'
+      ASSET: '{{if eq .ARCH "arm64"}}vg-arm64{{else}}vg{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "vg-%s-linux-%s" .VERSION .ARCH)}}'
+    requires:
+      vars:
+        - name: ARCH
+          enum: [amd64, arm64]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/vgteam/vg/releases/download/v{{.VERSION}}/{{.ASSET}}
+
+  download:source:
+    desc: Download buildable vgteam/vg source tarball (with bundled submodules) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.79.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "vg-v%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/vgteam/vg/releases/download/v{{.VERSION}}/vg-v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install downloaded prebuilt static vg binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: vg
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Compile vg from extracted SOURCE tarball and install bin/vg into new PREFIX
+    vars:
+      CURL: '{{.CURL | default "false"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+      STATIC: '{{.STATIC | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: CURL
+          enum: ['true', 'false']
+        - name: STATIC
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile"
+        msg: vg Makefile not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JOBS="{{.JOBS}}" STATIC="{{.STATIC}}" CURL="{{.CURL}}" {{if .MAKE_FLAGS}}MAKE_FLAGS={{.MAKE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda vg (Linux) into an existing conda ENV or PREFIX
+    platforms: [linux]
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"vg{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify vg version prints a vg version banner on PATH
+    cmds:
+      - out=$(vg version) && case "$out" in "vg version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify vg help lists core variation graph subcommands on PATH
+    cmds:
+      - |
+        out=$(vg help 2>&1)
+        for cmd in construct giraffe stats view; do
+          case "$out" in *"$cmd"*) ;; *) false ;; esac
+        done
+
+  test:smoke:
+    desc: Run offline variation graph construct, stats, and GFA view smoke test via PATH vg
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run vg version, help, and functional variation graph smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  construct:
+    desc: Construct a variation graph from reference FASTA (and optional VCF) to stdout
+    silent: true
+    requires:
+      vars: [FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+      - sh: '{{if .VCF}}test -f "{{.VCF}}"{{else}}true{{end}}'
+        msg: Variant VCF {{.VCF | default ""}} not found
+    cmds:
+      - vg construct -r "{{.FASTA}}" {{if .VCF}}-v "{{.VCF}}" {{end}}{{if .REGION}}-R "{{.REGION}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  autoindex:
+    desc: Build vg WORKFLOW indexes into PREFIX from REF_FASTA/VCF or GFA
+    vars:
+      WORKFLOW: '{{.WORKFLOW | default "giraffe"}}'
+    requires:
+      vars:
+        - PREFIX
+        - name: WORKFLOW
+          enum: [giraffe, map, mpmap, rpvg]
+    preconditions:
+      - sh: '{{if or .REF_FASTA .GFA}}true{{else}}false{{end}}'
+        msg: Set REF_FASTA or GFA input for vg autoindex
+      - sh: '{{if .REF_FASTA}}test -f "{{.REF_FASTA}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.REF_FASTA | default ""}} not found
+      - sh: '{{if .GFA}}test -f "{{.GFA}}"{{else}}true{{end}}'
+        msg: Input GFA {{.GFA | default ""}} not found
+      - sh: '{{if .VCF}}test -f "{{.VCF}}"{{else}}true{{end}}'
+        msg: Input VCF {{.VCF | default ""}} not found
+      - sh: '{{if .TX_GFF}}test -f "{{.TX_GFF}}"{{else}}true{{end}}'
+        msg: Transcript GTF/GFF {{.TX_GFF | default ""}} not found
+      - sh: test -d "{{.PREFIX | clean | dir}}"
+        msg: Create PREFIX parent directory {{.PREFIX | clean | dir}} first
+    cmds:
+      - vg autoindex --workflow "{{.WORKFLOW}}" --prefix "{{.PREFIX}}" {{if .REF_FASTA}}--ref-fasta "{{.REF_FASTA}}" {{end}}{{if .VCF}}--vcf "{{.VCF}}" {{end}}{{if .GFA}}--gfa "{{.GFA}}" {{end}}{{if .TX_GFF}}--tx-gff "{{.TX_GFF}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  giraffe:
+    desc: Map reads FASTQ (and optional paired FASTQ2) to pangenome GBZ graph via vg giraffe
+    silent: true
+    requires:
+      vars: [FASTQ, GBZ]
+    preconditions:
+      - sh: test -f "{{.GBZ}}"
+        msg: GBZ graph {{.GBZ}} not found
+      - sh: test -f "{{.FASTQ}}"
+        msg: Input FASTQ {{.FASTQ}} not found
+      - sh: '{{if .FASTQ2}}test -f "{{.FASTQ2}}"{{else}}true{{end}}'
+        msg: Paired FASTQ2 {{.FASTQ2 | default ""}} not found
+      - sh: '{{if .MIN_INDEX}}test -f "{{.MIN_INDEX}}"{{else}}true{{end}}'
+        msg: Minimizer index {{.MIN_INDEX | default ""}} not found
+      - sh: '{{if .DIST_INDEX}}test -f "{{.DIST_INDEX}}"{{else}}true{{end}}'
+        msg: Distance index {{.DIST_INDEX | default ""}} not found
+      - sh: '{{if .HAPL}}test -f "{{.HAPL}}"{{else}}true{{end}}'
+        msg: Haplotype index {{.HAPL | default ""}} not found
+    cmds:
+      - vg giraffe -Z "{{.GBZ}}" -f "{{.FASTQ}}" {{if .FASTQ2}}-f "{{.FASTQ2}}" {{end}}{{if .MIN_INDEX}}-m "{{.MIN_INDEX}}" {{end}}{{if .DIST_INDEX}}-d "{{.DIST_INDEX}}" {{end}}{{if .HAPL}}--haplotype-name "{{.HAPL}}" {{end}}{{if .OUTPUT_FORMAT}}-o "{{.OUTPUT_FORMAT}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  stats:
+    desc: Report graph or alignment statistics on INPUT via vg stats
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+    cmds:
+      - vg stats {{if eq (.SIZE | default "") "true"}}-z {{end}}{{if eq (.LENGTH | default "") "true"}}-l {{end}}{{if eq (.ALIGNMENTS | default "") "true"}}-a {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  view:
+    desc: Convert or inspect variation graph INPUT via vg view
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input graph {{.INPUT}} not found
+    cmds:
+      - vg view {{if eq (.GFA | default "") "true"}}-g {{end}}{{if eq (.DOT | default "") "true"}}-d {{end}}{{if eq (.JSON | default "") "true"}}-j {{end}}{{.FLAGS}} "{{.INPUT}}"

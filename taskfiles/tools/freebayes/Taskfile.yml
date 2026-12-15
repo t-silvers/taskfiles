@@ -1,0 +1,139 @@
+version: '3'
+
+tasks:
+  doctor: freebayes --version
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 static FreeBayes binary (.gz) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.3.10"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "freebayes-%s-linux-amd64-static.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/freebayes/freebayes/releases/download/v{{.VERSION}}/freebayes-{{.VERSION}}-linux-amd64-static.gz
+
+  download:source:
+    desc: Download FreeBayes source tarball (with bundled submodules) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.3.10"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "freebayes-%s-src.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/freebayes/freebayes/releases/download/v{{.VERSION}}/freebayes-{{.VERSION}}-src.tar.gz
+
+  install:prebuilt:
+    desc: Install decompressed prebuilt FreeBayes binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: case "{{.SOURCE}}" in *.gz) false ;; *) true ;; esac
+        msg: Decompress {{.SOURCE}} with gunzip first before installing
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: freebayes
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:build:
+    desc: Compile and install FreeBayes and helper scripts from extracted SOURCE into new PREFIX via Meson
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      PREFER_SYSTEM_DEPS: '{{.PREFER_SYSTEM_DEPS | default "true"}}'
+      STATIC: '{{.STATIC | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: PREFER_SYSTEM_DEPS
+          enum: ['true', 'false']
+        - name: STATIC
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v meson
+        msg: meson not found
+      - sh: command -v ninja
+        msg: ninja not found
+      - sh: test -f "{{.SOURCE}}/meson.build"
+        msg: FreeBayes source (meson.build) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .MESON_FLAGS}}MESON_FLAGS={{.MESON_FLAGS | shellQuote}} {{end}}PREFER_SYSTEM_DEPS="{{.PREFER_SYSTEM_DEPS}}" STATIC="{{.STATIC}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}" "{{.JOBS}}"'
+
+  install:conda:
+    desc: Install Bioconda freebayes into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"freebayes{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify freebayes --version prints a version string on PATH
+    cmds:
+      - out=$(freebayes --version) && case "$out" in version:*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify freebayes --help prints usage information
+    cmds:
+      - out=$(freebayes --help) && case "$out" in *--fasta-reference*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run end-to-end FreeBayes SNP calling smoke test on PATH (requires samtools)
+    preconditions:
+      - sh: command -v samtools
+        msg: samtools not found (required to construct synthetic BAM for FreeBayes smoke test)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all FreeBayes version, help, and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  call:
+    desc: Call genetic variants from aligned BAM/CRAM against reference FASTA REF with FreeBayes
+    silent: true
+    requires:
+      vars: [BAM, REF]
+    preconditions:
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -f "{{.BAM}}"
+        msg: Alignment file {{.BAM}} not found
+      - sh: '{{if .TARGETS}}test -f "{{.TARGETS}}"{{else}}true{{end}}'
+        msg: Targets BED file {{.TARGETS | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - freebayes -f "{{.REF}}" {{if .PLOIDY}}-p "{{.PLOIDY}}" {{end}}{{if .REGION}}-r "{{.REGION}}" {{end}}{{if .TARGETS}}-t "{{.TARGETS}}" {{end}}{{if eq .GVCF "true"}}--gvcf {{end}}{{if .OUTPUT}}-v "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.BAM}}"
+
+  call:parallel:
+    desc: Run freebayes-parallel on BAM against REF across REGIONS file using THREADS workers
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [BAM, REF, REGIONS]
+    preconditions:
+      - sh: command -v freebayes-parallel
+        msg: freebayes-parallel not found
+      - sh: test -f "{{.REGIONS}}"
+        msg: Regions file {{.REGIONS}} not found
+      - sh: test -f "{{.REF}}"
+        msg: Reference FASTA {{.REF}} not found
+      - sh: test -f "{{.BAM}}"
+        msg: Alignment file {{.BAM}} not found
+    cmds:
+      - freebayes-parallel "{{.REGIONS}}" "{{.THREADS}}" -f "{{.REF}}" {{if .PLOIDY}}-p "{{.PLOIDY}}" {{end}}{{.FLAGS}} "{{.BAM}}"

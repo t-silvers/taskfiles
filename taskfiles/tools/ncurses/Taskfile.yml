@@ -1,0 +1,145 @@
+version: '3'
+
+tasks:
+  doctor: tput -V
+
+  download:
+    desc: Download GNU ncurses source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "6.6"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncurses-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.gnu.org/gnu/ncurses/ncurses-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure out-of-tree, compile, and install GNU ncurses from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      WIDEC: '{{.WIDEC | default "true"}}'
+      SHARED: '{{.SHARED | default "true"}}'
+      PC_FILES: '{{.PC_FILES | default "auto"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: WIDEC
+          enum: ['true', 'false']
+        - name: SHARED
+          enum: ['true', 'false']
+        - name: PC_FILES
+          enum: [auto, 'true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: '{{if eq .PC_FILES "true"}}command -v pkg-config{{else}}true{{end}}'
+        msg: pkg-config not found (required when PC_FILES=true; set PC_FILES=auto or PC_FILES=false)
+      - sh: test -f "{{.SOURCE}}/configure" && test -d "{{.SOURCE}}/ncurses"
+        msg: GNU ncurses source (configure and ncurses/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CPPFLAGS}}CPPFLAGS={{.CPPFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}WIDEC="{{.WIDEC}}" SHARED="{{.SHARED}}" PC_FILES="{{.PC_FILES}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install ncurses via Homebrew (keg-only on macOS; prepend opt/ncurses/bin to PATH to override system ncurses)
+    cmds:
+      - brew install {{.FLAGS}} ncurses
+
+  install:conda:
+    desc: Install conda-forge ncurses into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ncurses{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify tput, infocmp, tic, and toe on PATH report an ncurses version banner
+    cmds:
+      - for: [tput, infocmp, tic, toe]
+        cmd: out=$({{.ITEM}} -V) && case "$out" in ncurses*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline terminfo query and tic/tput/infocmp roundtrip smoke test with ncurses on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run ncurses version and terminfo roundtrip smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  terminfo:show:
+    desc: Print terminfo definition for TERM_NAME (defaults to TERM or xterm-256color) via infocmp
+    silent: true
+    vars:
+      ONE_PER_LINE: '{{.ONE_PER_LINE | default "false"}}'
+    requires:
+      vars:
+        - name: ONE_PER_LINE
+          enum: ['true', 'false']
+    cmds:
+      - infocmp {{if eq .ONE_PER_LINE "true"}}-1 {{end}}{{.FLAGS}} {{if .TERM_NAME}}"{{.TERM_NAME}}"{{else}}"${TERM:-xterm-256color}"{{end}}
+
+  terminfo:diff:
+    desc: Compare two terminfo entries TERM1 and TERM2 via infocmp -d
+    silent: true
+    requires:
+      vars: [TERM1, TERM2]
+    cmds:
+      - infocmp -d {{.FLAGS}} "{{.TERM1}}" "{{.TERM2}}"
+
+  terminfo:compile:
+    desc: Compile terminfo source INPUT into OUTPUT_DIR (optional; defaults to TERMINFO or ~/.terminfo) via tic -x
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Terminfo source file {{.INPUT}} not found
+      - sh: '{{if .OUTPUT_DIR}}test -d "{{.OUTPUT_DIR}}"{{else}}true{{end}}'
+        msg: Output terminfo directory {{.OUTPUT_DIR | default ""}} not found
+    cmds:
+      - tic -x {{if .OUTPUT_DIR}}-o "{{.OUTPUT_DIR}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  terminfo:list:
+    desc: List available terminal entries in the terminfo database via toe (optional ALL=true)
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+    cmds:
+      - toe {{if eq .ALL "true"}}-a {{end}}{{.FLAGS}}
+
+  cap:
+    desc: Query terminfo capability CAP via tput (optional TERM_NAME)
+    silent: true
+    requires:
+      vars: [CAP]
+    cmds:
+      - tput {{if .TERM_NAME}}-T "{{.TERM_NAME}}" {{end}}{{.FLAGS}} "{{.CAP}}"
+
+  config:
+    desc: Query ncursesw6-config (or ncurses6-config) metadata for MODE (version, abi-version, cflags, libs, prefix, or terminfo)
+    silent: true
+    vars:
+      MODE: '{{.MODE | default "version"}}'
+    requires:
+      vars:
+        - name: MODE
+          enum: [abi-version, cflags, libs, prefix, terminfo, version]
+    preconditions:
+      - sh: command -v ncursesw6-config || command -v ncurses6-config
+        msg: ncursesw6-config or ncurses6-config not found on PATH (prepend Homebrew opt/ncurses/bin or conda env bin)
+    cmds:
+      - cfg=$(command -v ncursesw6-config || command -v ncurses6-config) && "$cfg" "--{{.MODE}}"

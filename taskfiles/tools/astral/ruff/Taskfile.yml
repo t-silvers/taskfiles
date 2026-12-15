@@ -1,0 +1,135 @@
+version: '3'
+
+tasks:
+  doctor: ruff --version
+
+  version:
+    desc: Print Ruff version string
+    silent: true
+    cmds:
+      - ruff version {{.FLAGS}}
+
+  install:homebrew:
+    desc: Install Ruff via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install ruff
+    cmds:
+      - brew install {{.FLAGS}} ruff
+
+  install:uv:
+    desc: Install Ruff globally as an isolated uv tool (optional VERSION)
+    preconditions:
+      - sh: command -v uv
+        msg: uv is required to install ruff via uv tool
+    cmds:
+      - uv tool install {{.FLAGS}} "ruff{{if .VERSION}}=={{.VERSION}}{{end}}"
+
+  install:conda:
+    desc: Install conda-forge Ruff into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ruff{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify ruff --version prints a Ruff version banner on PATH
+    cmds:
+      - out=$(ruff --version) && case "$out" in "ruff "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ruff --help lists core lint and format commands on PATH
+    cmds:
+      - out=$(ruff --help) && case "$out" in *check*format*rule* | *check*rule*format*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated offline Ruff check, autofix, and format smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Ruff version, help, and offline lint/format smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  format:
+    desc: Format Python files with Ruff (optional PATHS default ., FLAGS)
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - ruff format {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  format:check:
+    desc: Check Python formatting with Ruff without modifying files (optional PATHS default ., FLAGS)
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - ruff format --check {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  format:diff:
+    desc: Print Ruff formatting diff without modifying files (optional PATHS default ., FLAGS)
+    silent: true
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - ruff format --diff {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  check:
+    desc: Lint Python files with Ruff without modifying them (optional PATHS default ., FLAGS)
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - ruff check {{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  check:fix:
+    desc: Apply safe Ruff lint fixes in place (optional PATHS default ., UNSAFE=true, FLAGS)
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+      UNSAFE: '{{.UNSAFE | default "false"}}'
+    requires:
+      vars:
+        - name: UNSAFE
+          enum: ['true', 'false']
+    cmds:
+      - ruff check --fix {{if eq .UNSAFE "true"}}--unsafe-fixes {{end}}{{if .FLAGS}}{{.FLAGS}} {{end}}{{.PATHS}}
+
+  lint:
+    desc: Lint Python files with Ruff (check and format --check; optional PATHS default .)
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - task: check
+        vars:
+          PATHS: '{{.PATHS}}'
+      - task: format:check
+        vars:
+          PATHS: '{{.PATHS}}'
+
+  rule:
+    desc: Explain a Ruff lint RULE (or set ALL=true; optional OUTPUT_FORMAT text|json)
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+      OUTPUT_FORMAT: '{{.OUTPUT_FORMAT | default "text"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: OUTPUT_FORMAT
+          enum: [text, json]
+    preconditions:
+      - sh: '{{if and .RULE (eq .ALL "true")}}false{{else if or .RULE (eq .ALL "true")}}true{{else}}false{{end}}'
+        msg: Set exactly one of RULE or ALL=true
+    cmds:
+      - ruff rule --output-format "{{.OUTPUT_FORMAT}}" {{.FLAGS}} {{if eq .ALL "true"}}--all{{else}}"{{.RULE}}"{{end}}
+
+  clean:
+    desc: Clear Ruff caches in the current directory and subdirectories
+    cmds:
+      - ruff clean {{.FLAGS}}

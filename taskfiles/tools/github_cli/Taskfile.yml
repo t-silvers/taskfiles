@@ -1,0 +1,153 @@
+version: '3'
+
+tasks:
+  doctor: gh --version
+
+  api:
+    desc: Call GitHub API ENDPOINT
+    requires:
+      vars: [ENDPOINT]
+    cmds:
+      - gh api {{.FLAGS}} "{{.ENDPOINT}}"{{if .EXPR}} --jq {{.EXPR | shellQuote}}{{end}}
+
+  attestation:verify:
+    desc: Verify an artifact FILE against GitHub repository REPO
+    requires:
+      vars: [FILE, REPO]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Artifact {{.FILE}} not found
+    cmds:
+      - gh attestation verify "{{.FILE}}" --repo "{{.REPO}}" {{.FLAGS}}
+
+  auth:login:
+    desc: Authenticate with a GitHub host
+    interactive: true
+    status:
+      - gh auth status -a
+    cmds:
+      - gh auth login {{.FLAGS}}
+
+  auth:status:
+    desc: Show active GitHub CLI authentication status
+    silent: true
+    cmds:
+      - gh auth status -a {{.FLAGS}}
+
+  release:archive:
+    desc: Download the source archive for REPO at TAG into DIR
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      FORMAT: '{{.FORMAT | default "zip"}}'
+    requires:
+      vars:
+        - REPO
+        - TAG
+        - name: FORMAT
+          enum: [zip, tar.gz]
+    cmds:
+      - gh release download "{{.TAG}}" --repo "{{.REPO}}" --archive "{{.FORMAT}}" --dir "{{.DIR}}" {{.FLAGS}}
+
+  release:assets:
+    desc: Print asset filenames for REPO release (defaults to latest TAG)
+    silent: true
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh release view {{if .TAG}}"{{.TAG}}" {{end}}--repo "{{.REPO}}" --json assets --jq '.assets[].name' {{.FLAGS}}
+
+  release:download:
+    desc: Download release assets matching PAT from REPO at TAG into DIR
+    vars:
+      DIR: '{{.DIR | default "."}}'
+    requires:
+      vars: [PAT, REPO, TAG]
+    cmds:
+      - gh release download "{{.TAG}}" --repo "{{.REPO}}" --dir "{{.DIR}}" --pattern "{{.PAT}}" {{.FLAGS}}
+
+  release:latest:
+    desc: Print the latest release tag for REPO, preserving its original prefix
+    silent: true
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh release view --repo "{{.REPO}}" --json tagName --jq .tagName
+
+  release:list:
+    desc: List releases for REPO
+    silent: true
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh release list --repo "{{.REPO}}" {{.FLAGS}}
+
+  release:tags:
+    desc: Print release tags for REPO
+    silent: true
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh release list --repo "{{.REPO}}" --json tagName --jq '.[].tagName' {{.FLAGS}}
+
+  release:view:
+    desc: Show a release for REPO (defaults to latest TAG)
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh release view {{if .TAG}}"{{.TAG}}" {{end}}--repo "{{.REPO}}" {{.FLAGS}}
+
+  repo:clone:
+    desc: Clone GitHub repository REPO (optionally into DIR)
+    prompt: Clone {{.REPO}}{{if .DIR}} to {{.DIR}}{{end}}?
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh repo clone "{{.REPO}}"{{if .DIR}} "{{.DIR}}"{{end}} {{.FLAGS}}
+
+  repo:create:
+    desc: Create a GitHub repository REPO
+    prompt: Create GitHub repository {{.REPO}}?
+    requires:
+      vars: [REPO]
+    status:
+      - gh repo view "{{.REPO}}"
+    cmds:
+      - gh repo create "{{.REPO}}" {{.FLAGS}}
+
+  repo:file:
+    desc: Print raw contents of FILE_PATH from REPO (optional REF)
+    silent: true
+    vars:
+      ENDPOINT: repos/{{.REPO}}/contents/{{.FILE_PATH | trimPrefix "/"}}
+    requires:
+      vars: [FILE_PATH, REPO]
+    cmds:
+      - gh api -H Accept:application/vnd.github.raw+json {{if .REF}}-X GET -f ref="{{.REF}}" {{end}}"{{.ENDPOINT}}" {{.FLAGS}}
+
+  repo:file:download:
+    desc: Download FILE_PATH from REPO (optional REF) to OUTPUT (defaults to basename)
+    vars:
+      ENDPOINT: repos/{{.REPO}}/contents/{{.FILE_PATH | trimPrefix "/"}}
+      OUTPUT: '{{.OUTPUT | default (base .FILE_PATH)}}'
+    requires:
+      vars: [FILE_PATH, REPO]
+    preconditions:
+      - sh: test ! -e "{{.OUTPUT | clean}}" && test ! -L "{{.OUTPUT | clean}}"
+        msg: Destination {{.OUTPUT}} already exists
+    cmds:
+      - gh api -H Accept:application/vnd.github.raw+json {{if .REF}}-X GET -f ref="{{.REF}}" {{end}}"{{.ENDPOINT}}" {{.FLAGS}} >"{{.OUTPUT}}" || { rc=$?; rm -f -- "{{.OUTPUT}}"; exit "$rc"; }
+
+  repo:sha:
+    desc: Print commit SHA for REPO at REF (defaults to HEAD)
+    silent: true
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh api "repos/{{.REPO}}/commits/{{.REF | default "HEAD"}}" --jq .sha
+
+  repo:view:
+    desc: View GitHub repository REPO
+    requires:
+      vars: [REPO]
+    cmds:
+      - gh repo view "{{.REPO}}" {{.FLAGS}}

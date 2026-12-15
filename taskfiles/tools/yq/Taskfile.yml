@@ -1,0 +1,143 @@
+version: '3'
+
+tasks:
+  doctor: yq --version
+
+  download:
+    desc: Download mikefarah/yq prebuilt release binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "4.55.1"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "windows"}}{{OS}}_{{ARCH}}.exe{{else}}{{OS}}_{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "yq-v%s-%s" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - darwin_amd64
+            - darwin_arm64
+            - freebsd_amd64
+            - freebsd_arm64
+            - linux_386
+            - linux_amd64
+            - linux_arm
+            - linux_arm64
+            - linux_ppc64le
+            - linux_riscv64
+            - linux_s390x
+            - openbsd_amd64
+            - windows_386.exe
+            - windows_amd64.exe
+            - windows_arm64.exe
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/mikefarah/yq/releases/download/v{{.VERSION}}/yq_{{.PLATFORM}}
+
+  install:prebuilt:
+    desc: Install downloaded mikefarah/yq binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: yq
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install mikefarah/yq via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} yq
+
+  install:conda:
+    desc: Install mikefarah/yq (conda-forge package go-yq, not Python yq) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"go-yq{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:go:
+    desc: Install mikefarah/yq via go install from github.com/mikefarah/yq/v4 (optional VERSION)
+    preconditions:
+      - sh: command -v go
+        msg: go toolchain not found
+    cmds:
+      - go install {{.FLAGS}} github.com/mikefarah/yq/v4@{{if .VERSION}}v{{.VERSION}}{{else}}latest{{end}}
+
+  test:version:
+    desc: Verify yq on PATH is mikefarah/yq (not kislyuk/yq) and reports a version string
+    cmds:
+      - out=$(yq --version) && case "$out" in *mikefarah/yq*v[0-9]*|*mikefarah/yq*[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify yq --help prints mikefarah/yq commands and format flags on PATH
+    cmds:
+      - out=$(yq --help) && case "$out" in *eval-all*) ;; *) false ;; esac && case "$out" in *--output-format*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline yq null-input, array-append, format-conversion, merge, and exit-status smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all yq version, help, and YAML processing smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  eval:
+    aliases: [default]
+    desc: Evaluate yq EXPR (default '.') on each document in FILES or stdin (optional INPUT_FORMAT, OUTPUT_FORMAT, INDENT, INPLACE, PRETTY, NO_DOC, EXIT_STATUS, NULL_INPUT, FLAGS)
+    silent: true
+    cmds:
+      - yq eval {{if eq (.NULL_INPUT | default "") "true"}}-n {{end}}{{if eq (.INPLACE | default "") "true"}}-i {{end}}{{if eq (.PRETTY | default "") "true"}}-P {{end}}{{if eq (.NO_DOC | default "") "true"}}-N {{end}}{{if eq (.EXIT_STATUS | default "") "true"}}-e {{end}}{{if .INPUT_FORMAT}}-p "{{.INPUT_FORMAT}}" {{end}}{{if .OUTPUT_FORMAT}}-o "{{.OUTPUT_FORMAT}}" {{end}}{{if .INDENT}}-I "{{.INDENT}}" {{end}}{{.FLAGS}} -- {{.EXPR | default "." | shellQuote}}{{if .FILES}} {{.FILES}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  eval-all:
+    desc: Load all documents across FILES and evaluate yq EXPR (default '.') once (optional INPUT_FORMAT, OUTPUT_FORMAT, INDENT, INPLACE, PRETTY, NO_DOC, EXIT_STATUS, FLAGS)
+    silent: true
+    cmds:
+      - yq eval-all {{if eq (.INPLACE | default "") "true"}}-i {{end}}{{if eq (.PRETTY | default "") "true"}}-P {{end}}{{if eq (.NO_DOC | default "") "true"}}-N {{end}}{{if eq (.EXIT_STATUS | default "") "true"}}-e {{end}}{{if .INPUT_FORMAT}}-p "{{.INPUT_FORMAT}}" {{end}}{{if .OUTPUT_FORMAT}}-o "{{.OUTPUT_FORMAT}}" {{end}}{{if .INDENT}}-I "{{.INDENT}}" {{end}}{{.FLAGS}} -- {{.EXPR | default "." | shellQuote}}{{if .FILES}} {{.FILES}}{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  convert:
+    desc: Convert structured data in FILE or stdin from FROM (default auto) to TO format via yq
+    silent: true
+    vars:
+      FROM: '{{.FROM | default "auto"}}'
+    requires:
+      vars:
+        - name: TO
+          enum: [yaml, json, toml, xml, csv, tsv, props, ini, hcl, shell, lua]
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - yq eval -p "{{.FROM}}" -o "{{.TO}}" {{if eq (.PRETTY | default "") "true"}}-P {{end}}{{if .INDENT}}-I "{{.INDENT}}" {{end}}{{.FLAGS}} -- .{{if .FILE}} "{{.FILE}}"{{end}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  merge:
+    desc: Deep-merge two or more YAML or JSON FILES via yq eval-all
+    silent: true
+    requires:
+      vars: [FILES]
+    cmds:
+      - yq eval-all {{if eq (.PRETTY | default "") "true"}}-P {{end}}{{if .OUTPUT_FORMAT}}-o "{{.OUTPUT_FORMAT}}" {{end}}{{if .INDENT}}-I "{{.INDENT}}" {{end}}{{.FLAGS}} -- '. as $item ireduce ({}; . * $item )' {{.FILES}}
+
+  completion:
+    desc: Print yq shell completion script for TARGET_SHELL (bash, zsh, fish, or powershell)
+    silent: true
+    vars:
+      TARGET_SHELL: '{{.TARGET_SHELL | default "zsh"}}'
+    requires:
+      vars:
+        - name: TARGET_SHELL
+          enum: [bash, zsh, fish, powershell]
+    cmds:
+      - yq completion "{{.TARGET_SHELL}}"

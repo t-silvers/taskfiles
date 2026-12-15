@@ -1,0 +1,152 @@
+version: '3'
+
+tasks:
+  doctor: Rscript -e 'stopifnot(requireNamespace("renv", quietly = TRUE)); cat(as.character(packageVersion("renv")), "\n")'
+
+  install:cran:
+    desc: Install renv from CRAN into an isolated R_libs directory at new PREFIX (optional VERSION, CRAN_MIRROR)
+    vars:
+      CRAN_MIRROR: '{{.CRAN_MIRROR | default "https://cloud.r-project.org"}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - VERSION="{{.VERSION}}" CRAN_MIRROR="{{.CRAN_MIRROR}}" "{{.TASKFILE_DIR}}/install-cran.sh" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install conda-forge r-renv into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"r-renv{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify renv loads via Rscript on PATH and reports a version
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - out=$(Rscript -e 'stopifnot(requireNamespace("renv", quietly = TRUE)); cat(as.character(packageVersion("renv")), "\n")') && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline renv bare project init, snapshot, and status smoke test in a temp directory
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run renv version and offline smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  init:
+    desc: Initialize renv in PROJECT (default current directory; optional BARE=true, FORCE=true, BIOCONDUCTOR)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+      BARE: '{{.BARE | default "false"}}'
+      FORCE: '{{.FORCE | default "false"}}'
+    requires:
+      vars:
+        - name: BARE
+          enum: ['true', 'false']
+        - name: FORCE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: test -d "{{.PROJECT}}"
+        msg: Project directory {{.PROJECT}} not found
+    cmds:
+      - TASK_RENV_PROJECT="{{.PROJECT}}" TASK_RENV_BARE="{{.BARE}}" TASK_RENV_FORCE="{{.FORCE}}" TASK_RENV_BIOCONDUCTOR="{{.BIOCONDUCTOR}}" "{{.TASKFILE_DIR}}/run-renv.sh" init
+
+  restore:
+    desc: Restore PROJECT library from renv.lock (optional LOCKFILE, CLEAN=true, STRICT=true, PACKAGES)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+      CLEAN: '{{.CLEAN | default "false"}}'
+      STRICT: '{{.STRICT | default "false"}}'
+    requires:
+      vars:
+        - name: CLEAN
+          enum: ['true', 'false']
+        - name: STRICT
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: test -d "{{.PROJECT}}"
+        msg: Project directory {{.PROJECT}} not found
+      - sh: '{{if .LOCKFILE}}test -f "{{.LOCKFILE}}"{{else}}test -f "{{.PROJECT}}/renv.lock"{{end}}'
+        msg: Lockfile not found in {{.PROJECT}}
+    cmds:
+      - TASK_RENV_PROJECT="{{.PROJECT}}" TASK_RENV_LOCKFILE="{{.LOCKFILE}}" TASK_RENV_CLEAN="{{.CLEAN}}" TASK_RENV_STRICT="{{.STRICT}}" TASK_RENV_PACKAGES="{{.PACKAGES}}" "{{.TASKFILE_DIR}}/run-renv.sh" restore
+
+  snapshot:
+    desc: Record PROJECT library state into renv.lock (optional LOCKFILE, TYPE, FORCE=true, UPDATE=true)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+      FORCE: '{{.FORCE | default "false"}}'
+      UPDATE: '{{.UPDATE | default "false"}}'
+    requires:
+      vars:
+        - name: FORCE
+          enum: ['true', 'false']
+        - name: UPDATE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: test -d "{{.PROJECT}}"
+        msg: Project directory {{.PROJECT}} not found
+    cmds:
+      - TASK_RENV_PROJECT="{{.PROJECT}}" TASK_RENV_LOCKFILE="{{.LOCKFILE}}" TASK_RENV_TYPE="{{.TYPE}}" TASK_RENV_FORCE="{{.FORCE}}" TASK_RENV_UPDATE="{{.UPDATE}}" "{{.TASKFILE_DIR}}/run-renv.sh" snapshot
+
+  status:
+    desc: Report differences between PROJECT library, renv.lock, and dependencies (optional LOCKFILE, CACHE=true)
+    silent: true
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+      CACHE: '{{.CACHE | default "false"}}'
+    requires:
+      vars:
+        - name: CACHE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: test -d "{{.PROJECT}}"
+        msg: Project directory {{.PROJECT}} not found
+    cmds:
+      - TASK_RENV_PROJECT="{{.PROJECT}}" TASK_RENV_LOCKFILE="{{.LOCKFILE}}" TASK_RENV_CACHE="{{.CACHE}}" "{{.TASKFILE_DIR}}/run-renv.sh" status
+
+  update:
+    desc: Update out-of-date packages in PROJECT library (optional PACKAGES, CHECK=true, LOCK=true)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+      CHECK: '{{.CHECK | default "false"}}'
+      LOCK: '{{.LOCK | default "false"}}'
+    requires:
+      vars:
+        - name: CHECK
+          enum: ['true', 'false']
+        - name: LOCK
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: test -d "{{.PROJECT}}"
+        msg: Project directory {{.PROJECT}} not found
+    cmds:
+      - TASK_RENV_PROJECT="{{.PROJECT}}" TASK_RENV_PACKAGES="{{.PACKAGES}}" TASK_RENV_CHECK="{{.CHECK}}" TASK_RENV_LOCK="{{.LOCK}}" "{{.TASKFILE_DIR}}/run-renv.sh" update

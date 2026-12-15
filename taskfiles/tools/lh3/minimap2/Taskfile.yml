@@ -1,0 +1,155 @@
+version: '3'
+
+tasks:
+  doctor: minimap2 --version
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 minimap2 release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.31"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "minimap2-%s_x64-linux.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lh3/minimap2/releases/download/v{{.VERSION}}/minimap2-{{.VERSION}}_x64-linux.tar.bz2
+
+  download:source:
+    desc: Download lh3/minimap2 source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.31"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "minimap2-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/lh3/minimap2/releases/download/v{{.VERSION}}/minimap2-{{.VERSION}}.tar.bz2
+
+  install:prebuilt:
+    desc: Install extracted prebuilt minimap2 (plus bundled k8, paftools.js, and man page if present) from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/minimap2"
+        msg: Prebuilt minimap2 executable not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/minimap2" "{{.PREFIX}}/bin/minimap2"
+      - if [ -x "{{.SOURCE}}/k8" ]; then install -m 0755 -- "{{.SOURCE}}/k8" "{{.PREFIX}}/bin/k8"; fi
+      - if [ -f "{{.SOURCE}}/paftools.js" ]; then install -m 0755 -- "{{.SOURCE}}/paftools.js" "{{.PREFIX}}/bin/paftools.js"; fi
+      - if [ -f "{{.SOURCE}}/minimap2.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/minimap2.1" "{{.PREFIX}}/share/man/man1/minimap2.1"; fi
+
+  install:build:
+    desc: Compile and install minimap2 from SOURCE into new PREFIX (auto-enables aarch64=1 on arm64)
+    vars:
+      AARCH64: '{{if .AARCH64}}{{.AARCH64}}{{else if eq ARCH "arm64"}}true{{else}}false{{end}}'
+      ARM_NEON: '{{.ARM_NEON | default "false"}}'
+      EXTRA: '{{.EXTRA | default "false"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+      SSE2ONLY: '{{.SSE2ONLY | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: AARCH64
+          enum: ['true', 'false']
+        - name: ARM_NEON
+          enum: ['true', 'false']
+        - name: EXTRA
+          enum: ['true', 'false']
+        - name: SSE2ONLY
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/main.c"
+        msg: minimap2 source (Makefile and main.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if eq .AARCH64 "true"}}aarch64=1 {{else if eq .ARM_NEON "true"}}arm_neon=1 {{end}}{{if eq .SSE2ONLY "true"}}sse2only=1 {{end}}{{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{if .LIBS}}LIBS="{{.LIBS}}" {{end}}{{.MAKE_FLAGS}} {{if eq .EXTRA "true"}}extra{{else}}all{{end}}
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/minimap2" "{{.PREFIX}}/bin/minimap2"
+      - if [ "{{.EXTRA}}" = "true" ]; then install -m 0755 -- "{{.SOURCE}}/sdust" "{{.SOURCE}}/minimap2-lite" "{{.PREFIX}}/bin/"; fi
+      - if [ -f "{{.SOURCE}}/misc/paftools.js" ]; then install -m 0755 -- "{{.SOURCE}}/misc/paftools.js" "{{.PREFIX}}/bin/paftools.js"; fi
+      - if [ -f "{{.SOURCE}}/minimap2.1" ]; then mkdir -p -- "{{.PREFIX}}/share/man/man1" && install -m 0644 -- "{{.SOURCE}}/minimap2.1" "{{.PREFIX}}/share/man/man1/minimap2.1"; fi
+
+  install:conda:
+    desc: Install Bioconda minimap2 into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"minimap2{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install minimap2 via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} minimap2
+
+  test:version:
+    desc: Verify minimap2 --version prints a version string on PATH
+    cmds:
+      - out=$(minimap2 --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify minimap2 --help prints CLI usage on PATH
+    cmds:
+      - 'out=$(minimap2 --help) && case "$out" in *"Usage: minimap2"*) ;; *) false ;; esac'
+
+  test:smoke:
+    desc: Run functional minimap2 indexing and PAF/SAM alignment smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all minimap2 version, help, and alignment verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  index:
+    desc: Build a minimap2 minimizer index (.mmi) for reference TARGET to OUTPUT (optional PRESET and THREADS)
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [OUTPUT, TARGET]
+    preconditions:
+      - sh: test -f "{{.TARGET}}"
+        msg: Reference FASTA {{.TARGET}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create index parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - minimap2 {{if .PRESET}}-x "{{.PRESET}}" {{end}}-t "{{.THREADS}}" -d "{{.OUTPUT}}" {{.FLAGS}} "{{.TARGET}}"
+
+  align:
+    desc: Align QUERY (and optional mate QUERY2) against reference FASTA or .mmi TARGET (optional PRESET, SAM, THREADS, OUTPUT)
+    silent: true
+    vars:
+      SAM: '{{.SAM | default "false"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars:
+        - QUERY
+        - TARGET
+        - name: SAM
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.TARGET}}"
+        msg: Reference FASTA or .mmi index {{.TARGET}} not found
+      - sh: test "{{.QUERY}}" = "-" || test -f "{{.QUERY}}"
+        msg: Query file {{.QUERY}} not found
+      - sh: '{{if .QUERY2}}test -f "{{.QUERY2}}"{{else}}true{{end}}'
+        msg: Mate query file {{.QUERY2 | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - minimap2 {{if .PRESET}}-x "{{.PRESET}}" {{end}}{{if eq .SAM "true"}}-a {{end}}-t "{{.THREADS}}" {{if .READ_GROUP}}-R "{{.READ_GROUP}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.TARGET}}" "{{.QUERY}}"{{if .QUERY2}} "{{.QUERY2}}"{{end}}

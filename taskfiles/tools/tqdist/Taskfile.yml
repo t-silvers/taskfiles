@@ -1,0 +1,102 @@
+version: '3'
+
+tasks:
+  doctor: command -v quartet_dist && command -v triplet_dist
+
+  download:
+    desc: Download tqDist source tarball for VERSION (default 1.0.2) to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.0.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "tqDist-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://www.birc.au.dk/~cstorm/software/tqdist/files/tqDist-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Configure, compile, test, and install tqDist from extracted SOURCE into new PREFIX via CMake
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cmake
+        msg: cmake not found
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt"
+        msg: tqDist CMakeLists.txt not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}BUILD_TYPE="{{.BUILD_TYPE | default "Release"}}" JOBS="{{.JOBS}}" {{if .CMAKE_FLAGS}}CMAKE_FLAGS={{.CMAKE_FLAGS | shellQuote}} {{end}}SKIP_TEST="{{.SKIP_TEST}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX | clean}}"'
+
+  install:conda:
+    desc: Install tqDist from Bioconda into an existing conda ENV or PREFIX (linux-64 only; optional VERSION)
+    platforms: [linux/amd64]
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::tqdist{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:smoke:
+    desc: Verify quartet_dist and triplet_dist on PATH against small Newick trees with known distances
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run tqDist offline quartet and triplet distance smoke tests on PATH
+    cmds:
+      - task: test:smoke
+
+  quartet-dist:
+    desc: Compute the quartet distance between two Newick files TREE1 and TREE2 (optional VERBOSE=true, FLAGS)
+    silent: true
+    requires:
+      vars: [TREE1, TREE2]
+    preconditions:
+      - sh: test -f "{{.TREE1}}"
+        msg: Tree file {{.TREE1}} not found
+      - sh: test -f "{{.TREE2}}"
+        msg: Tree file {{.TREE2}} not found
+    cmds:
+      - quartet_dist {{if eq (.VERBOSE | default "") "true"}}-v {{end}}{{.FLAGS}} "{{.TREE1}}" "{{.TREE2}}"
+
+  triplet-dist:
+    desc: Compute the triplet distance between two Newick files TREE1 and TREE2 (optional VERBOSE=true, FLAGS)
+    silent: true
+    requires:
+      vars: [TREE1, TREE2]
+    preconditions:
+      - sh: test -f "{{.TREE1}}"
+        msg: Tree file {{.TREE1}} not found
+      - sh: test -f "{{.TREE2}}"
+        msg: Tree file {{.TREE2}} not found
+    cmds:
+      - triplet_dist {{if eq (.VERBOSE | default "") "true"}}-v {{end}}{{.FLAGS}} "{{.TREE1}}" "{{.TREE2}}"
+
+  all-pairs-quartet-dist:
+    desc: Compute the all-pairs quartet distance matrix for Newick trees in TREES (optional VERBOSE=true, FLAGS)
+    silent: true
+    requires:
+      vars: [TREES]
+    preconditions:
+      - sh: test -f "{{.TREES}}"
+        msg: Trees file {{.TREES}} not found
+    cmds:
+      - all_pairs_quartet_dist {{if eq (.VERBOSE | default "") "true"}}-v {{end}}{{.FLAGS}} "{{.TREES}}"
+
+  all-pairs-triplet-dist:
+    desc: Compute the all-pairs triplet distance matrix for Newick trees in TREES (optional VERBOSE=true, FLAGS)
+    silent: true
+    requires:
+      vars: [TREES]
+    preconditions:
+      - sh: test -f "{{.TREES}}"
+        msg: Trees file {{.TREES}} not found
+    cmds:
+      - all_pairs_triplet_dist {{if eq (.VERBOSE | default "") "true"}}-v {{end}}{{.FLAGS}} "{{.TREES}}"

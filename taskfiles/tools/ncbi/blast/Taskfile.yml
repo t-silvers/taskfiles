@@ -1,0 +1,176 @@
+version: '3'
+
+tasks:
+  doctor: blastn -version && makeblastdb -version
+
+  download:prebuilt:
+    desc: Download prebuilt NCBI BLAST+ tarball and .md5 checksum for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.17.0"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else}}{{if eq ARCH "arm64"}}aarch64{{else if eq ARCH "amd64"}}x64{{else}}{{ARCH}}{{end}}-{{if eq OS "darwin"}}macosx{{else}}{{OS}}{{end}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncbi-blast-%s+-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - x64-linux
+            - aarch64-linux
+            - x64-macosx
+            - aarch64-macosx
+            - universal-macosx
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/{{.VERSION}}/ncbi-blast-{{.VERSION}}+-{{.PLATFORM}}.tar.gz
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}.md5'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/{{.VERSION}}/ncbi-blast-{{.VERSION}}+-{{.PLATFORM}}.tar.gz.md5
+
+  download:source:
+    desc: Download NCBI BLAST+ source tarball and .md5 checksum for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.17.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncbi-blast-%s+-src.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/{{.VERSION}}/ncbi-blast-{{.VERSION}}+-src.tar.gz
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}.md5'
+          URL: https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/{{.VERSION}}/ncbi-blast-{{.VERSION}}+-src.tar.gz.md5
+
+  verify:
+    desc: Verify downloaded BLAST+ ARCHIVE against NCBI MD5_FILE (defaults to ARCHIVE.md5)
+    vars:
+      MD5_FILE: '{{.MD5_FILE | default (printf "%s.md5" .ARCHIVE)}}'
+    requires:
+      vars: [ARCHIVE]
+    cmds:
+      - task: :ref:checksum:md5
+        vars:
+          FILE: '{{.ARCHIVE}}'
+          MD5_FILE: '{{.MD5_FILE}}'
+
+  install:prebuilt:
+    desc: Install extracted prebuilt NCBI BLAST+ SOURCE directory into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/blastn" && test -x "{{.SOURCE}}/bin/makeblastdb"
+        msg: Prebuilt NCBI BLAST+ binaries (bin/blastn, bin/makeblastdb) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - mkdir -p -- "{{.PREFIX}}"
+      - cp -Rp -- "{{.SOURCE}}/." "{{.PREFIX}}/"
+
+  install:build:
+    desc: Configure, compile, and install NCBI BLAST+ from extracted SOURCE into new PREFIX
+    vars:
+      BUILD_ROOT: '{{.BUILD_ROOT | default "ReleaseMT"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v perl
+        msg: perl not found (required by NCBI C++ Toolkit configure/build)
+      - sh: test -x "{{.SOURCE}}/c++/configure"
+        msg: NCBI BLAST+ source (c++/configure) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - JOBS="{{.JOBS}}" BUILD_ROOT="{{.BUILD_ROOT}}" {{if .CONFIGURE_FLAGS}}CONFIGURE_FLAGS={{.CONFIGURE_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/../install-cxx-build.sh" "{{.SOURCE}}" "{{.PREFIX | clean}}"
+
+  install:homebrew:
+    desc: Install NCBI BLAST+ via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} blast
+
+  install:conda:
+    desc: Install Bioconda blast into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"blast{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify blastn, blastp, and makeblastdb version output on PATH
+    cmds:
+      - out=$(blastn -version) && case "$out" in *blastn:*) ;; *) false ;; esac
+      - out=$(blastp -version) && case "$out" in *blastp:*) ;; *) false ;; esac
+      - out=$(makeblastdb -version) && case "$out" in *makeblastdb:*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional makeblastdb and blastn end-to-end smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all NCBI BLAST+ verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  makeblastdb:
+    desc: Build a BLAST database from FASTA INPUT with DBTYPE (nucl or prot) at OUTPUT prefix
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: DBTYPE
+          enum: [nucl, prot]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTA {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - makeblastdb -in "{{.INPUT}}" -dbtype "{{.DBTYPE}}" -out "{{.OUTPUT}}" {{if .TITLE}}-title "{{.TITLE}}" {{end}}{{.FLAGS}}
+
+  blastn:
+    desc: Search nucleotide QUERY against BLAST database DB (stdout unless OUTPUT is set)
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB, QUERY]
+    preconditions:
+      - sh: test -f "{{.QUERY}}"
+        msg: Query FASTA {{.QUERY}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - blastn -query "{{.QUERY}}" -db "{{.DB}}" -num_threads "{{.THREADS}}" {{if .OUTFMT}}-outfmt "{{.OUTFMT}}" {{end}}{{if .EVALUE}}-evalue "{{.EVALUE}}" {{end}}{{if .OUTPUT}}-out "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  blastp:
+    desc: Search protein QUERY against BLAST database DB (stdout unless OUTPUT is set)
+    silent: true
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB, QUERY]
+    preconditions:
+      - sh: test -f "{{.QUERY}}"
+        msg: Query FASTA {{.QUERY}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - blastp -query "{{.QUERY}}" -db "{{.DB}}" -num_threads "{{.THREADS}}" {{if .OUTFMT}}-outfmt "{{.OUTFMT}}" {{end}}{{if .EVALUE}}-evalue "{{.EVALUE}}" {{end}}{{if .OUTPUT}}-out "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  blastdbcmd:info:
+    desc: Print summary metadata for BLAST database DB
+    silent: true
+    requires:
+      vars: [DB]
+    cmds:
+      - blastdbcmd -db "{{.DB}}" -info {{.FLAGS}}

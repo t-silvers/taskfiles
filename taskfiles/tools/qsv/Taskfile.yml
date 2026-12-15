@@ -1,0 +1,169 @@
+version: '3'
+
+tasks:
+  doctor: qsv --version
+
+  download:
+    desc: Download dathere/qsv prebuilt release zip archive for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "30.0.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s-%s" (eq ARCH "arm64" | ternary "aarch64" "x86_64") (eq OS "darwin" | ternary "apple-darwin" "unknown-linux-gnu"))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "qsv-%s-%s.zip" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - aarch64-apple-darwin
+            - aarch64-unknown-linux-gnu
+            - aarch64-unknown-linux-musl
+            - powerpc64le-unknown-linux-gnu
+            - s390x-unknown-linux-gnu
+            - x86_64-unknown-linux-gnu
+            - x86_64-unknown-linux-musl
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/dathere/qsv/releases/download/{{.VERSION}}/qsv-{{.VERSION}}-{{.TARGET}}.zip
+
+  install:prebuilt:
+    desc: Install qsv binary (and any bundled variants) from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/qsv"
+        msg: qsv binary not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:cargo:
+    desc: Install qsv from crates.io via cargo (optional BIN, FEATURES, and VERSION)
+    vars:
+      BIN: '{{.BIN | default "qsv"}}'
+      FEATURES: '{{.FEATURES | default "feature_capable"}}'
+    requires:
+      vars:
+        - name: BIN
+          enum: [qsv, qsvlite, qsvdp, qsvmcp]
+    cmds:
+      - cargo install --locked --bin "{{.BIN}}" --features "{{.FEATURES}}" {{if .VERSION}}--version "{{.VERSION}}" {{end}}{{.FLAGS}} qsv
+
+  install:homebrew:
+    desc: Install qsv via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} qsv
+
+  install:conda:
+    desc: Install conda-forge qsv into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"qsv{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify qsv --version prints a qsv version header on PATH
+    cmds:
+      - out=$(qsv --version) && case "$out" in "qsv "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify qsv --help prints core CLI options on PATH
+    cmds:
+      - out=$(qsv --help) && case "$out" in *--list*--version*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline qsv smoke test exercising headers, count, stats, select, search, slice, and table
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run qsv version, help, and offline CSV wrangling smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  headers:
+    desc: List numbered CSV column headers for FILE or stdin via qsv headers
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - qsv headers {{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.JUST_NAMES | default "") "true"}}--just-names {{end}}{{if eq (.JUST_COUNT | default "") "true"}}--just-count {{end}}{{if eq (.TRIM | default "") "true"}}--trim {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  count:
+    desc: Count CSV data records in FILE or stdin via qsv count
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+    cmds:
+      - qsv count {{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if eq (.HUMAN_READABLE | default "") "true"}}--human-readable {{end}}{{if eq (.WIDTH | default "") "true"}}--width {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  stats:
+    desc: Compute column summary statistics for CSV FILE or stdin via qsv stats
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - qsv stats {{if .SELECT}}--select {{.SELECT | default "" | shellQuote}} {{end}}{{if eq (.EVERYTHING | default "") "true"}}--everything {{end}}{{if eq (.CARDINALITY | default "") "true"}}--cardinality {{end}}{{if eq (.MEDIAN | default "") "true"}}--median {{end}}{{if eq (.QUARTILES | default "") "true"}}--quartiles {{end}}{{if eq (.INFER_DATES | default "") "true"}}--infer-dates {{end}}{{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  select:
+    desc: Select, reorder, or drop COLUMNS from CSV FILE or stdin via qsv select
+    silent: true
+    requires:
+      vars: [COLUMNS]
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - qsv select {{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if eq (.SORT | default "") "true"}}--sort {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} -- {{.COLUMNS | default "" | shellQuote}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  search:
+    desc: Filter CSV rows matching REGEX in FILE or stdin via qsv search
+    silent: true
+    requires:
+      vars: [REGEX]
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - qsv search {{if .SELECT}}--select {{.SELECT | default "" | shellQuote}} {{end}}{{if eq (.IGNORE_CASE | default "") "true"}}--ignore-case {{end}}{{if eq (.LITERAL | default "") "true"}}--literal {{end}}{{if eq (.EXACT | default "") "true"}}--exact {{end}}{{if eq (.INVERT | default "") "true"}}--invert-match {{end}}{{if eq (.COUNT | default "") "true"}}--count {{end}}{{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{.REGEX | default "" | shellQuote}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  slice:
+    desc: Slice a row range (START, END, LEN, or INDEX) from CSV FILE or stdin via qsv slice
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if or .START .END .LEN .INDEX .FLAGS}}true{{else}}false{{end}}'
+        msg: Set at least one of START, END, LEN, INDEX, or FLAGS for qsv slice
+    cmds:
+      - qsv slice {{if .START}}--start "{{.START}}" {{end}}{{if .END}}--end "{{.END}}" {{end}}{{if .LEN}}--len "{{.LEN}}" {{end}}{{if .INDEX}}--index "{{.INDEX}}" {{end}}{{if eq (.INVERT | default "") "true"}}--invert {{end}}{{if eq (.JSON | default "") "true"}}--json {{end}}{{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if eq (.NO_HEADERS | default "") "true"}}--no-headers {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}
+
+  table:
+    desc: Format CSV FILE or stdin as an aligned plain-text table via qsv table
+    silent: true
+    preconditions:
+      - sh: '{{if .FILE}}test -f "{{.FILE}}"{{else}}true{{end}}'
+        msg: Input file {{.FILE | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - qsv table {{if .WIDTH}}--width "{{.WIDTH}}" {{end}}{{if .PAD}}--pad "{{.PAD}}" {{end}}{{if .ALIGN}}--align "{{.ALIGN}}" {{end}}{{if .CONDENSE}}--condense "{{.CONDENSE}}" {{end}}{{if .DELIMITER}}-d "{{.DELIMITER}}" {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .FILE}}"{{.FILE}}" {{end}}{{.CLI_ARGS}}

@@ -1,0 +1,115 @@
+version: '3'
+
+tasks:
+  doctor: bsdtar --version
+
+  download:
+    desc: Download libarchive release tarball (provides bsdtar) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.8.11"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "libarchive-%s.tar.xz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/libarchive/libarchive/releases/download/v{{.VERSION}}/libarchive-{{.VERSION}}.tar.xz
+
+  install:build:
+    desc: Configure, compile, and install libarchive (bsdtar) from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tarball or run build/autogen.sh)
+    cmds:
+      - task: :ref:build:autotools
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          CPPFLAGS: '{{.CPPFLAGS}}'
+          JOBS: '{{.JOBS | default "1"}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:conda:
+    desc: Install libarchive (bsdtar) from conda-forge into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"libarchive{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install libarchive (bsdtar) via Homebrew (keg-only on macOS)
+    cmds:
+      - brew install {{.FLAGS}} libarchive
+
+  test:version:
+    desc: Verify bsdtar --version reports bsdtar and libarchive on PATH
+    cmds:
+      - out=$(bsdtar --version) && case "$out" in *bsdtar*libarchive*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional bsdtar create, list, extract, and stdout-cat smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all bsdtar verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  list:
+    desc: List entries in archive FILE (format and compression auto-detected)
+    silent: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Archive file {{.FILE}} not found
+    cmds:
+      - bsdtar -t {{.FLAGS}} -f "{{.FILE}}" {{if .PATTERN}}-- {{.PATTERN}}{{end}}
+
+  extract:
+    desc: Extract archive FILE into optional DIR (format and compression auto-detected)
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Archive file {{.FILE}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create destination directory {{.DIR | default ""}} first
+    cmds:
+      - bsdtar -x {{if .DIR}}-C "{{.DIR}}" {{end}}{{if .STRIP}}--strip-components "{{.STRIP}}" {{end}}{{.FLAGS}} -f "{{.FILE}}" {{if .PATTERN}}-- {{.PATTERN}}{{end}}
+
+  create:
+    desc: Create archive OUTPUT from SOURCE (auto-compresses by extension via -a)
+    requires:
+      vars: [OUTPUT, SOURCE]
+    preconditions:
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Base directory {{.DIR | default ""}} not found
+      - sh: '{{if .DIR}}test -e "{{.DIR}}/{{.SOURCE}}" || test -e "{{.SOURCE}}"{{else}}test -e "{{.SOURCE}}"{{end}}'
+        msg: Source path {{.SOURCE}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - bsdtar -c -a {{if .DIR}}-C "{{.DIR}}" {{end}}{{.FLAGS}} -f "{{.OUTPUT}}" -- "{{.SOURCE}}"
+
+  cat:
+    desc: Write single ENTRY from archive FILE to stdout without extracting to disk
+    silent: true
+    requires:
+      vars: [ENTRY, FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Archive file {{.FILE}} not found
+    cmds:
+      - bsdtar -xO {{.FLAGS}} -f "{{.FILE}}" -- "{{.ENTRY}}"

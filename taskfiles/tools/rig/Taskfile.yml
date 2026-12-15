@@ -1,0 +1,157 @@
+version: '3'
+
+tasks:
+  doctor: rig --version
+
+  download:
+    desc: Download official r-lib/rig prebuilt release tarball for VERSION (default 0.11.1) and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.11.1"}}'
+      DEFAULT_OS: '{{if eq OS "darwin"}}macos{{else}}{{OS}}{{end}}'
+      DEFAULT_ARCH: '{{if eq ARCH "amd64"}}x86_64{{else if and (eq ARCH "arm64") (eq OS "linux")}}aarch64{{else}}{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" .DEFAULT_OS .DEFAULT_ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "rig-%s-%s.tar.gz" .PLATFORM .VERSION)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - linux-x86_64
+            - linux-aarch64
+            - macos-arm64
+            - macos-x86_64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/r-lib/rig/releases/download/v{{.VERSION}}/rig-{{.PLATFORM}}-{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install prebuilt rig binary and completions from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}" || test -f "{{.SOURCE}}/bin/rig" || test -f "{{.SOURCE}}/rig"
+        msg: Prebuilt rig binary not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars: { PREFIX: '{{.PREFIX}}' }
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:homebrew:
+    desc: Install r-lib/rig CLI formula (r-rig) via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} r-rig
+
+  install:homebrew:app:
+    desc: Install r-lib/rig macOS menu bar app and CLI cask (r-rig-app) via Homebrew
+    platforms: [darwin]
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install --cask {{.FLAGS}} r-rig-app
+
+  test:version:
+    desc: Verify rig on PATH is r-lib/rig and reports a semantic version
+    cmds:
+      - out=$(rig --version) && case "$out" in *[Rr][Ii][Gg]*[0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify rig --help lists core R management subcommands on PATH
+    cmds:
+      - out=$(rig --help) && case "$out" in *add*) ;; *) false ;; esac && case "$out" in *default*) ;; *) false ;; esac && case "$out" in *system*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Verify rig list --json executes cleanly and outputs JSON on PATH
+    cmds:
+      - out=$(rig list --json) && case "$out" in "["*"]") ;; *) false ;; esac
+
+  test:
+    desc: Run rig version, help, and JSON list smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  list:
+    desc: List R versions installed and managed by rig (optional JSON=true, FLAGS)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - rig list {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  available:
+    desc: List R versions available for installation via rig (optional ALL=true, JSON=true, FLAGS)
+    silent: true
+    vars:
+      ALL: '{{.ALL | default "false"}}'
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - name: ALL
+          enum: ['true', 'false']
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - rig available {{if eq .ALL "true"}}--all {{end}}{{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  add:
+    desc: Install an R VERSION via rig (default release; e.g. release, devel, next, oldrel, 4.6.2)
+    vars:
+      VERSION: '{{.VERSION | default "release"}}'
+    cmds:
+      - rig add {{.FLAGS}} "{{.VERSION}}"
+
+  default:
+    desc: Print or set the default R VERSION managed by rig
+    silent: true
+    cmds:
+      - rig default {{.FLAGS}}{{if .VERSION}} "{{.VERSION}}"{{end}}
+
+  rm:
+    desc: Remove an installed R VERSION via rig
+    prompt: Remove installed R version {{.VERSION}}?
+    requires:
+      vars: [VERSION]
+    cmds:
+      - rig rm {{.FLAGS}} "{{.VERSION}}"
+
+  system:dirs:
+    desc: Print directories used by rig for R installations, quick links, config, and cache
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - rig system dirs {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  system:make-links:
+    desc: Create or refresh R-* quick links and default R/Rscript symlinks via rig
+    cmds:
+      - rig system make-links {{.FLAGS}}
+
+  system:make-orthogonal:
+    desc: Make macOS R framework installations orthogonal so multiple versions run concurrently
+    cmds:
+      - rig system make-orthogonal {{.FLAGS}}
+
+  system:setup-user-lib:
+    desc: Configure installed R versions to automatically create per-version user package libraries
+    cmds:
+      - rig system setup-user-lib {{.FLAGS}}
+
+  system:user-mode:
+    desc: Switch rig to user mode (installs R into ~/.local without sudo)
+    cmds:
+      - rig system user-mode {{.FLAGS}}

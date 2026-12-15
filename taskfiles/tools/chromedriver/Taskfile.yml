@@ -1,0 +1,91 @@
+version: '3'
+
+tasks:
+  doctor: chromedriver --version
+
+  version:latest:
+    desc: Print the latest Chrome for Testing version for CHANNEL (defaults to Stable)
+    silent: true
+    vars:
+      CHANNEL: '{{.CHANNEL | default "Stable"}}'
+    requires:
+      vars:
+        - name: CHANNEL
+          enum: [Stable, Beta, Dev, Canary]
+    preconditions:
+      - sh: command -v curl
+        msg: curl not found
+      - sh: command -v jq
+        msg: jq not found
+    cmds:
+      - curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | jq -er --arg c "{{.CHANNEL}}" '.channels[$c].version'
+
+  download:
+    desc: Download prebuilt ChromeDriver ZIP for VERSION and PLATFORM from Chrome for Testing to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "158.0.8127.91"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if and (eq OS "darwin") (eq ARCH "arm64")}}mac-arm64{{else if and (eq OS "darwin") (eq ARCH "amd64")}}mac-x64{{else if and (eq OS "linux") (eq ARCH "arm64")}}linux-arm64{{else if and (eq OS "linux") (eq ARCH "amd64")}}linux64{{else if and (eq OS "windows") (eq ARCH "amd64")}}win64{{else if and (eq OS "windows") (eq ARCH "386")}}win32{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "chromedriver-%s-%s.zip" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [linux64, linux-arm64, mac-arm64, mac-x64, win32, win64]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://storage.googleapis.com/chrome-for-testing-public/{{.VERSION}}/{{.PLATFORM}}/chromedriver-{{.PLATFORM}}.zip
+
+  download:headless-shell:
+    desc: Download matching chrome-headless-shell ZIP for VERSION and PLATFORM from Chrome for Testing to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "158.0.8127.91"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if and (eq OS "darwin") (eq ARCH "arm64")}}mac-arm64{{else if and (eq OS "darwin") (eq ARCH "amd64")}}mac-x64{{else if and (eq OS "linux") (eq ARCH "arm64")}}linux-arm64{{else if and (eq OS "linux") (eq ARCH "amd64")}}linux64{{else if and (eq OS "windows") (eq ARCH "amd64")}}win64{{else if and (eq OS "windows") (eq ARCH "386")}}win32{{else}}{{OS}}-{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "chrome-headless-shell-%s-%s.zip" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [linux64, linux-arm64, mac-arm64, mac-x64, win32, win64]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://storage.googleapis.com/chrome-for-testing-public/{{.VERSION}}/{{.PLATFORM}}/chrome-headless-shell-{{.PLATFORM}}.zip
+
+  install:prebuilt:
+    desc: Install extracted prebuilt chromedriver executable from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: chromedriver
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/chromedriver'
+
+  test:version:
+    desc: Verify chromedriver --version prints a ChromeDriver version header
+    cmds:
+      - out=$(chromedriver --version) && case "$out" in ChromeDriver*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify chromedriver --help prints usage information
+    cmds:
+      - out=$(chromedriver --help) && case "$out" in *Usage:*) ;; *) false ;; esac
+
+  test:
+    desc: Run all ChromeDriver version and help tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  serve:
+    desc: Start the ChromeDriver WebDriver server on PORT (defaults to 9515)
+    interactive: true
+    vars:
+      PORT: '{{.PORT | default "9515"}}'
+    preconditions:
+      - sh: '{{if .LOG_PATH}}test -d "{{.LOG_PATH | clean | dir}}"{{else}}true{{end}}'
+        msg: Create log directory {{.LOG_PATH | default "" | clean | dir}} first
+    cmds:
+      - chromedriver --port="{{.PORT}}" {{if .LOG_PATH}}--log-path="{{.LOG_PATH}}" {{end}}{{.FLAGS}}

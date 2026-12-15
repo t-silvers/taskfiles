@@ -1,0 +1,124 @@
+version: '3'
+
+tasks:
+  doctor: k3d version
+
+  download:
+    desc: Download k3d-io/k3d prebuilt release binary for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "5.9.0"}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "k3d-%s-%s" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - darwin-amd64
+            - darwin-arm64
+            - linux-386
+            - linux-amd64
+            - linux-arm
+            - linux-arm64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/k3d-io/k3d/releases/download/v{{.VERSION}}/k3d-{{.PLATFORM}}
+
+  download:checksums:
+    desc: Download k3d-io/k3d release SHA-256 checksums.txt for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "5.9.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "k3d-%s-checksums.txt" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/k3d-io/k3d/releases/download/v{{.VERSION}}/checksums.txt
+
+  install:prebuilt:
+    desc: Install downloaded k3d binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: k3d
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install k3d via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew not found
+    cmds:
+      - brew install {{.FLAGS}} k3d
+
+  test:version:
+    desc: Verify k3d on PATH reports k3d and default k3s versions
+    cmds:
+      - out=$(k3d version) && case "$out" in *"k3d version"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify k3d CLI help lists core subcommands
+    cmds:
+      - out=$(k3d --help) && case "$out" in *cluster*kubeconfig*node*registry*) ;; *) false ;; esac
+
+  test:cluster-help:
+    desc: Verify k3d cluster help lists cluster lifecycle subcommands without mutating Docker
+    cmds:
+      - out=$(k3d cluster --help) && case "$out" in *create*delete*list*start*stop*) ;; *) false ;; esac
+
+  test:
+    desc: Run all k3d version and CLI help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:cluster-help
+
+  cluster:create:
+    desc: Create k3d cluster NAME (optional SERVERS, AGENTS, IMAGE, CONFIG, FLAGS)
+    requires:
+      vars: [NAME]
+    preconditions:
+      - sh: '{{if .CONFIG}}test -f "{{.CONFIG}}"{{else}}true{{end}}'
+        msg: Cluster config file {{.CONFIG | default ""}} not found
+    cmds:
+      - k3d cluster create "{{.NAME}}" {{if .SERVERS}}--servers "{{.SERVERS}}" {{end}}{{if .AGENTS}}--agents "{{.AGENTS}}" {{end}}{{if .IMAGE}}--image "{{.IMAGE}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  cluster:delete:
+    desc: Delete k3d cluster NAME
+    prompt: Delete k3d cluster {{.NAME}}?
+    requires:
+      vars: [NAME]
+    cmds:
+      - k3d cluster delete "{{.NAME}}" {{.FLAGS}}
+
+  cluster:list:
+    desc: List k3d clusters (optional NAME)
+    silent: true
+    cmds:
+      - k3d cluster list {{if .NAME}}"{{.NAME}}" {{end}}{{.FLAGS}}
+
+  cluster:start:
+    desc: Start existing stopped k3d cluster NAME
+    requires:
+      vars: [NAME]
+    cmds:
+      - k3d cluster start "{{.NAME}}" {{.FLAGS}}
+
+  cluster:stop:
+    desc: Stop running k3d cluster NAME
+    requires:
+      vars: [NAME]
+    cmds:
+      - k3d cluster stop "{{.NAME}}" {{.FLAGS}}
+
+  kubeconfig:get:
+    desc: Print kubeconfig for k3d cluster NAME to stdout
+    silent: true
+    requires:
+      vars: [NAME]
+    cmds:
+      - k3d kubeconfig get "{{.NAME}}" {{.FLAGS}}

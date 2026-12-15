@@ -1,0 +1,118 @@
+version: '3'
+
+tasks:
+  doctor: snakemake --version
+
+  install:conda:
+    desc: Create a new conda environment for Snakemake from conda-forge and Bioconda (set ENV or PREFIX; optional VERSION, MINIMAL=true, EXTRAS)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda -c nodefaults
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::{{if eq (.MINIMAL | default "") "true"}}snakemake-minimal{{else}}snakemake{{end}}{{if .VERSION}}={{.VERSION}}{{end}}" {{.EXTRAS}}'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install snakemake (plus optional EXTRAS plugins) via uv
+    vars:
+      PACKAGE: snakemake{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating Snakemake venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"{{if .EXTRAS}} {{.EXTRAS}}{{end}}'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify snakemake --version reports a semantic version string on PATH
+    cmds:
+      - out=$(snakemake --version) && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify snakemake --help prints core workflow options on PATH
+    cmds:
+      - out=$(snakemake --help) && case "$out" in *--cores*) ;; *) false ;; esac && case "$out" in *--dry-run*) ;; *) false ;; esac && case "$out" in *--lint*) ;; *) false ;; esac && case "$out" in *--dag*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Snakemake dry-run, DAG generation, and single-core execution smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Snakemake version, help, and offline workflow smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Execute a Snakemake workflow (default CORES=all; optional SNAKEFILE, WORKDIR, CONFIGFILE, PROFILE, SDM, TARGETS)
+    vars:
+      CORES: '{{.CORES | default "all"}}'
+    preconditions:
+      - sh: '{{if .SNAKEFILE}}test -f "{{.SNAKEFILE}}"{{else}}true{{end}}'
+        msg: Snakefile {{.SNAKEFILE | default ""}} not found
+      - sh: '{{if .WORKDIR}}test -d "{{.WORKDIR}}"{{else}}true{{end}}'
+        msg: Working directory {{.WORKDIR | default ""}} not found
+      - sh: '{{if .CONFIGFILE}}test -f "{{.CONFIGFILE}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIGFILE | default ""}} not found
+    cmds:
+      - snakemake {{if .SNAKEFILE}}-s "{{.SNAKEFILE}}" {{end}}{{if .WORKDIR}}-d "{{.WORKDIR}}" {{end}}{{if .CONFIGFILE}}--configfile "{{.CONFIGFILE}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}{{if .SDM}}--sdm {{.SDM}} {{end}}--cores "{{.CORES}}" {{if eq (.PRINT_CMDS | default "") "true"}}-p {{end}}{{if eq (.REASON | default "") "true"}}-r {{end}}{{if eq (.KEEP_GOING | default "") "true"}}-k {{end}}{{.FLAGS}} {{.TARGETS}} {{.CLI_ARGS}}
+
+  dry-run:
+    desc: Preview Snakemake execution plan without running jobs (optional SNAKEFILE, WORKDIR, CONFIGFILE, PROFILE, TARGETS, PRINT_CMDS=true, REASON=true, QUIET=true)
+    vars:
+      CORES: '{{.CORES | default "1"}}'
+    preconditions:
+      - sh: '{{if .SNAKEFILE}}test -f "{{.SNAKEFILE}}"{{else}}true{{end}}'
+        msg: Snakefile {{.SNAKEFILE | default ""}} not found
+      - sh: '{{if .WORKDIR}}test -d "{{.WORKDIR}}"{{else}}true{{end}}'
+        msg: Working directory {{.WORKDIR | default ""}} not found
+      - sh: '{{if .CONFIGFILE}}test -f "{{.CONFIGFILE}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIGFILE | default ""}} not found
+    cmds:
+      - snakemake -n {{if .SNAKEFILE}}-s "{{.SNAKEFILE}}" {{end}}{{if .WORKDIR}}-d "{{.WORKDIR}}" {{end}}{{if .CONFIGFILE}}--configfile "{{.CONFIGFILE}}" {{end}}{{if .PROFILE}}--profile "{{.PROFILE}}" {{end}}--cores "{{.CORES}}" {{if eq (.PRINT_CMDS | default "") "true"}}-p {{end}}{{if eq (.REASON | default "") "true"}}-r {{end}}{{if eq (.QUIET | default "") "true"}}--quiet {{end}}{{.FLAGS}} {{.TARGETS}} {{.CLI_ARGS}}
+
+  lint:
+    desc: Lint a Snakemake workflow for best practices via snakemake --lint (optional SNAKEFILE, WORKDIR, FORMAT=text|json)
+    preconditions:
+      - sh: '{{if .SNAKEFILE}}test -f "{{.SNAKEFILE}}"{{else}}true{{end}}'
+        msg: Snakefile {{.SNAKEFILE | default ""}} not found
+      - sh: '{{if .WORKDIR}}test -d "{{.WORKDIR}}"{{else}}true{{end}}'
+        msg: Working directory {{.WORKDIR | default ""}} not found
+      - sh: '{{if .FORMAT}}case "{{.FORMAT}}" in text|json) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: FORMAT must be text or json
+    cmds:
+      - snakemake --lint{{if .FORMAT}} "{{.FORMAT}}"{{end}} {{if .SNAKEFILE}}-s "{{.SNAKEFILE}}" {{end}}{{if .WORKDIR}}-d "{{.WORKDIR}}" {{end}}{{.FLAGS}}
+
+  dag:
+    desc: Print Snakemake workflow DAG, rulegraph, or filegraph in DOT or mermaid-js format (GRAPH=dag|rulegraph|filegraph)
+    silent: true
+    vars:
+      GRAPH: '{{.GRAPH | default "dag"}}'
+    requires:
+      vars:
+        - name: GRAPH
+          enum: [dag, rulegraph, filegraph]
+    preconditions:
+      - sh: '{{if .SNAKEFILE}}test -f "{{.SNAKEFILE}}"{{else}}true{{end}}'
+        msg: Snakefile {{.SNAKEFILE | default ""}} not found
+      - sh: '{{if .WORKDIR}}test -d "{{.WORKDIR}}"{{else}}true{{end}}'
+        msg: Working directory {{.WORKDIR | default ""}} not found
+      - sh: '{{if .CONFIGFILE}}test -f "{{.CONFIGFILE}}"{{else}}true{{end}}'
+        msg: Config file {{.CONFIGFILE | default ""}} not found
+      - sh: '{{if .FORMAT}}case "{{.FORMAT}}" in dot|mermaid-js) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: FORMAT must be dot or mermaid-js
+    cmds:
+      - snakemake --{{.GRAPH}}{{if .FORMAT}} "{{.FORMAT}}"{{end}} {{if .SNAKEFILE}}-s "{{.SNAKEFILE}}" {{end}}{{if .WORKDIR}}-d "{{.WORKDIR}}" {{end}}{{if .CONFIGFILE}}--configfile "{{.CONFIGFILE}}" {{end}}{{.FLAGS}} {{.TARGETS}} {{.CLI_ARGS}}

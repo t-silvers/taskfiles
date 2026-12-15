@@ -1,0 +1,147 @@
+version: '3'
+
+tasks:
+  doctor: pc version
+
+  download:
+    desc: Download pinecone-io/cli prebuilt release tarball for VERSION and ASSET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.0.1"}}'
+      ASSET: '{{if .ASSET}}{{.ASSET}}{{else if eq OS "darwin"}}Darwin_all{{else if eq ARCH "arm64"}}Linux_arm64{{else if eq ARCH "386"}}Linux_i386{{else}}Linux_x86_64{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "pc_%s_%s.tar.gz" .VERSION .ASSET)}}'
+    requires:
+      vars:
+        - name: ASSET
+          enum:
+            - Darwin_all
+            - Linux_x86_64
+            - Linux_arm64
+            - Linux_i386
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/pinecone-io/cli/releases/download/v{{.VERSION}}/pc_{{.ASSET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted Pinecone CLI (pc) binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: pc
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/pc'
+
+  install:homebrew:
+    desc: Install Pinecone CLI (pc) via official pinecone-io/tap Homebrew formula
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} pinecone-io/tap/pinecone
+
+  test:version:
+    desc: Verify pc version reports a version string on PATH
+    cmds:
+      - out=$(pc version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify pc --help lists core auth, index, and target subcommands on PATH
+    cmds:
+      - out=$(pc --help) && case "$out" in *auth*) ;; *) false ;; esac && case "$out" in *index*) ;; *) false ;; esac && case "$out" in *target*) ;; *) false ;; esac
+
+  test:
+    desc: Run Pinecone CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  login:
+    desc: Authenticate Pinecone CLI interactively via browser login
+    interactive: true
+    cmds:
+      - pc auth login {{.FLAGS}}
+
+  logout:
+    desc: Clear stored Pinecone CLI credentials and target context
+    cmds:
+      - pc auth logout {{.FLAGS}}
+
+  auth:status:
+    desc: Display current Pinecone CLI authentication method, token status, and target context
+    silent: true
+    cmds:
+      - pc auth status {{.FLAGS}}
+
+  target:
+    desc: Show or set active Pinecone CLI ORG and PROJECT target context
+    silent: true
+    cmds:
+      - '{{if or .ORG .PROJECT}}pc target {{if .ORG}}-o "{{.ORG}}" {{end}}{{if .PROJECT}}-p "{{.PROJECT}}" {{end}}{{.FLAGS}}{{else}}pc target --show {{.FLAGS}}{{end}}'
+
+  index:list:
+    desc: List Pinecone indexes in the active target project (set JSON=true for JSON output)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - pc index list {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  index:describe:
+    desc: Describe configuration, host, and status of Pinecone INDEX (set JSON=true for JSON output)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - INDEX
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - pc index describe --index-name "{{.INDEX}}" {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  index:stats:
+    desc: Display vector counts and namespace statistics for Pinecone INDEX (set JSON=true for JSON output)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - INDEX
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - pc index stats --index-name "{{.INDEX}}" {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  index:namespaces:
+    desc: List namespaces inside Pinecone INDEX (set JSON=true for JSON output)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - INDEX
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - pc index namespace list --index-name "{{.INDEX}}" {{if eq .JSON "true"}}--json {{end}}{{.FLAGS}}
+
+  index:delete:
+    desc: Permanently delete Pinecone INDEX (interactive confirmation unless SKIP_CONFIRMATION=true)
+    prompt: Permanently delete Pinecone index {{.INDEX}}?
+    interactive: true
+    vars:
+      SKIP_CONFIRMATION: '{{.SKIP_CONFIRMATION | default "false"}}'
+    requires:
+      vars:
+        - INDEX
+        - name: SKIP_CONFIRMATION
+          enum: ['true', 'false']
+    cmds:
+      - pc index delete --index-name "{{.INDEX}}" {{if eq .SKIP_CONFIRMATION "true"}}--skip-confirmation {{end}}{{.FLAGS}}

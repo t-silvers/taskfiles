@@ -1,0 +1,156 @@
+version: '3'
+
+tasks:
+  doctor: ncdu -v
+
+  download:
+    desc: Download dev.yorhel.nl static Linux ncdu prebuilt tarball for VERSION and TARGET to OUTPUT (use Homebrew, MacPorts, or conda-forge on macOS)
+    vars:
+      VERSION: '{{.VERSION | default "2.9.1"}}'
+      TARGET: '{{.TARGET | default (printf "linux-%s" (eq ARCH "arm64" | ternary "aarch64" (eq ARCH "386" | ternary "x86" (eq ARCH "arm" | ternary "arm" "x86_64"))))}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncdu-%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - linux-x86_64
+            - linux-aarch64
+            - linux-arm
+            - linux-x86
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://dev.yorhel.nl/download/ncdu-{{.VERSION}}-{{.TARGET}}.tar.gz
+
+  download:source:
+    desc: Download dev.yorhel.nl ncdu Zig source release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.9.2"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "ncdu-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://dev.yorhel.nl/download/ncdu-{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted static ncdu binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: ncdu
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/ncdu'
+
+  install:homebrew:
+    desc: Install ncdu via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} ncdu
+
+  install:macports:
+    desc: Install ncdu via MacPorts
+    cmds:
+      - port install {{.FLAGS}} ncdu
+
+  install:conda:
+    desc: Install conda-forge ncdu into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"ncdu{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify ncdu -v prints an ncdu version banner on PATH
+    cmds:
+      - out=$(ncdu -v) && case "$out" in "ncdu "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify ncdu -h lists core scan and export options on PATH
+    cmds:
+      - out=$(ncdu -h) && case "$out" in *-f*-o*-x*--exclude*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline non-interactive directory scan and JSON export smoke test with ncdu on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run ncdu version, help, and non-interactive JSON export smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  scan:
+    desc: Interactively scan disk usage of DIR (defaults to current directory; optional ONE_FS, EXTENDED, READ_ONLY, SI, EXCLUDE, COLOR)
+    interactive: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      ONE_FS: '{{.ONE_FS | default "false"}}'
+      EXTENDED: '{{.EXTENDED | default "false"}}'
+      READ_ONLY: '{{.READ_ONLY | default "false"}}'
+      SI: '{{.SI | default "false"}}'
+    requires:
+      vars:
+        - name: ONE_FS
+          enum: ['true', 'false']
+        - name: EXTENDED
+          enum: ['true', 'false']
+        - name: READ_ONLY
+          enum: ['true', 'false']
+        - name: SI
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+      - sh: '{{if .COLOR}}case "{{.COLOR}}" in off|dark|dark-bg) true ;; *) false ;; esac{{else}}true{{end}}'
+        msg: COLOR must be off, dark, or dark-bg (got {{.COLOR | default ""}})
+    cmds:
+      - ncdu {{if eq .ONE_FS "true"}}-x {{end}}{{if eq .EXTENDED "true"}}-e {{end}}{{if eq .READ_ONLY "true"}}-r {{end}}{{if eq .SI "true"}}--si {{end}}{{if .COLOR}}--color "{{.COLOR}}" {{end}}{{if .EXCLUDE}}--exclude {{.EXCLUDE | default "" | shellQuote}} {{end}}{{.FLAGS}} -- "{{.DIR}}"
+
+  export:
+    desc: Non-interactively scan DIR and export usage to OUTPUT (JSON via -o or stdout when omitted; set FORMAT=binary for -O)
+    silent: true
+    vars:
+      DIR: '{{.DIR | default "."}}'
+      FORMAT: '{{.FORMAT | default "json"}}'
+      UI: '{{.UI | default "0"}}'
+      ONE_FS: '{{.ONE_FS | default "false"}}'
+      EXTENDED: '{{.EXTENDED | default "false"}}'
+    requires:
+      vars:
+        - name: FORMAT
+          enum: [json, binary]
+        - name: UI
+          enum: ['0', '1', '2']
+        - name: ONE_FS
+          enum: ['true', 'false']
+        - name: EXTENDED
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Target directory {{.DIR}} not found
+      - sh: '{{if and (eq .FORMAT "binary") (not .OUTPUT)}}false{{else}}true{{end}}'
+        msg: Set OUTPUT when FORMAT=binary
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - ncdu -{{.UI}} {{if eq .ONE_FS "true"}}-x {{end}}{{if eq .EXTENDED "true"}}-e {{end}}{{if .EXCLUDE}}--exclude {{.EXCLUDE | default "" | shellQuote}} {{end}}{{if eq .FORMAT "binary"}}-O "{{.OUTPUT}}"{{else if .OUTPUT}}-o "{{.OUTPUT}}"{{else}}-o -{{end}} {{.FLAGS}} -- "{{.DIR}}"
+
+  view:
+    desc: Interactively browse a previously exported ncdu scan FILE via -f
+    interactive: true
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Exported scan file {{.FILE}} not found
+    cmds:
+      - ncdu -f "{{.FILE}}" {{.FLAGS}}

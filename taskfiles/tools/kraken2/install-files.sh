@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Install compiled Kraken 2 binaries and scripts from SOURCE into new PREFIX.
+set -euo pipefail
+
+if [ "$#" -ne 2 ]; then
+  echo "Usage: install-files.sh SOURCE PREFIX" >&2
+  exit 2
+fi
+
+source_dir=$1
+prefix=$2
+libexec_dir="$prefix/libexec/kraken2"
+
+if [ ! -x "$source_dir/src/classify" ] || [ ! -x "$source_dir/src/build_db" ]; then
+  echo "Compiled Kraken 2 binaries (classify, build_db) not found in $source_dir/src" >&2
+  exit 1
+fi
+
+mkdir -p -- "$prefix/bin" "$libexec_dir"
+libexec_abs=$(CDPATH='' cd -- "$libexec_dir" && pwd)
+version=$(tr -d '\r\n' <"$source_dir/VERSION")
+
+KRAKEN2_DIR="$libexec_abs" make -C "$source_dir/src" install
+
+for file in "$source_dir/scripts"/*; do
+  if [ ! -f "$file" ]; then
+    continue
+  fi
+  base=$(basename -- "$file")
+  dest="$libexec_dir/$base"
+  perl -pl \
+    -e 'BEGIN { while (@ARGV) { $_ = shift; ($k, $v) = split /=/, $_, 2; $H{$k} = $v } }' \
+    -e 's/#####=(\w+)=#####/$H{$1}/g' \
+    "KRAKEN2_DIR=$libexec_abs" "VERSION=$version" \
+    <"$file" >"$dest"
+  if [ -x "$file" ]; then
+    chmod 0755 -- "$dest"
+  else
+    chmod 0644 -- "$dest"
+  fi
+done
+
+for tool in kraken2 kraken2-build kraken2-inspect k2; do
+  if [ -x "$libexec_dir/$tool" ]; then
+    ln -s -- "../libexec/kraken2/$tool" "$prefix/bin/$tool"
+  fi
+done

@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: AlienDiscover -V
+
+  download:
+    desc: Download AlienDiscover source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.3"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "AlienDiscover-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FAlienDiscover/repository/archive.tar.gz
+
+  install:build:
+    desc: Compile AlienDiscover JAR and POSIX wrapper from SOURCE into new PREFIX (requires JDK >= 13)
+    vars:
+      JAR: '{{.JAR | default "jar"}}'
+      JAVAC: '{{.JAVAC | default "javac"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.JAR}}"
+        msg: Java archive tool {{.JAR}} not found
+      - sh: test -f "{{.SOURCE}}/src/AlienDiscover.java"
+        msg: AlienDiscover source (src/AlienDiscover.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" JAR="{{.JAR}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" "{{.TASKFILE_DIR}}/../install-jar.sh" AlienDiscover "{{.SOURCE}}" "{{.PREFIX}}" src/AlienDiscover.java
+
+  install:native:
+    desc: Compile GraalVM native AlienDiscover binary from SOURCE into new PREFIX
+    vars:
+      JAVAC: '{{.JAVAC | default "javac"}}'
+      NATIVE_IMAGE: '{{.NATIVE_IMAGE | default "native-image"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.NATIVE_IMAGE}}"
+        msg: GraalVM native-image {{.NATIVE_IMAGE}} not found
+      - sh: test -f "{{.SOURCE}}/src/AlienDiscover.java"
+        msg: AlienDiscover source (src/AlienDiscover.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" NATIVE_IMAGE="{{.NATIVE_IMAGE}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" FLAGS="{{.FLAGS}}" "{{.TASKFILE_DIR}}/../install-native.sh" AlienDiscover "{{.SOURCE}}" "{{.PREFIX}}" src/AlienDiscover.java
+
+  test:
+    desc: Verify installed AlienDiscover version and help output (optional PREFIX/BIN_DIR or PATH)
+    vars:
+      BIN_PREFIX: '{{if .BIN_DIR}}{{.BIN_DIR | clean}}/{{else if .PREFIX}}{{.PREFIX | clean}}/bin/{{end}}'
+    cmds:
+      - out=$("{{.BIN_PREFIX}}AlienDiscover" -V) && test -n "$out"
+      - out=$("{{.BIN_PREFIX}}AlienDiscover" -h) && case "$out" in *AlienDiscover*) ;; *) false ;; esac
+
+  infer:
+    desc: Infer alien oligonucleotide sequences from FASTQ INPUT (.gz supported) as FASTA on stdout
+    silent: true
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTQ {{.INPUT}} not found
+    cmds:
+      - AlienDiscover -i "{{.INPUT}}" {{if .FIXED}}-f "{{.FIXED}}" {{end}}{{if .CUTOFF}}-c "{{.CUTOFF}}" {{end}}{{if .MIN_LEN}}-l "{{.MIN_LEN}}" {{end}}{{if .READS}}-n "{{.READS}}" {{end}}{{.FLAGS}}

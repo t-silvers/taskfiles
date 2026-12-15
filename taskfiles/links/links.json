@@ -1,0 +1,94 @@
+{
+  "bats": {
+    "docs": "https://bats-core.readthedocs.io/",
+    "repo": "https://github.com/bats-core/bats-core",
+    "releases": "https://github.com/bats-core/bats-core/releases"
+  },
+  "biome": {
+    "homepage": "https://biomejs.dev/",
+    "docs": "https://biomejs.dev/guides/getting-started/",
+    "repo": "https://github.com/biomejs/biome",
+    "releases": "https://github.com/biomejs/biome/releases"
+  },
+  "brew": {
+    "homepage": "https://brew.sh/",
+    "docs": "https://docs.brew.sh/",
+    "repo": "https://github.com/Homebrew/brew"
+  },
+  "chezmoi": {
+    "homepage": "https://www.chezmoi.io/",
+    "docs": "https://www.chezmoi.io/reference/",
+    "repo": "https://github.com/twpayne/chezmoi",
+    "releases": "https://github.com/twpayne/chezmoi/releases"
+  },
+  "curl": {
+    "homepage": "https://curl.se/",
+    "docs": "https://curl.se/docs/manpage.html",
+    "repo": "https://github.com/curl/curl",
+    "releases": "https://github.com/curl/curl/releases"
+  },
+  "gh": {
+    "homepage": "https://cli.github.com/",
+    "docs": "https://cli.github.com/manual/",
+    "repo": "https://github.com/cli/cli",
+    "releases": "https://github.com/cli/cli/releases"
+  },
+  "git": {
+    "homepage": "https://git-scm.com/",
+    "docs": "https://git-scm.com/docs",
+    "repo": "https://github.com/git/git"
+  },
+  "jq": {
+    "homepage": "https://jqlang.org/",
+    "docs": "https://jqlang.org/manual/",
+    "repo": "https://github.com/jqlang/jq",
+    "releases": "https://github.com/jqlang/jq/releases"
+  },
+  "lychee": {
+    "homepage": "https://lychee.cli.rs/",
+    "docs": "https://lychee.cli.rs/",
+    "repo": "https://github.com/lycheeverse/lychee",
+    "releases": "https://github.com/lycheeverse/lychee/releases"
+  },
+  "mise": {
+    "homepage": "https://mise.jdx.dev/",
+    "docs": "https://mise.jdx.dev/getting-started.html",
+    "repo": "https://github.com/jdx/mise",
+    "releases": "https://github.com/jdx/mise/releases"
+  },
+  "ncbi-datasets": {
+    "homepage": "https://www.ncbi.nlm.nih.gov/datasets/",
+    "docs": "https://www.ncbi.nlm.nih.gov/datasets/docs/v2/command-line-tools/download-and-install/",
+    "repo": "https://github.com/ncbi/datasets",
+    "releases": "https://github.com/ncbi/datasets/releases"
+  },
+  "ruff": {
+    "homepage": "https://docs.astral.sh/ruff/",
+    "docs": "https://docs.astral.sh/ruff/rules/",
+    "repo": "https://github.com/astral-sh/ruff",
+    "releases": "https://github.com/astral-sh/ruff/releases"
+  },
+  "shellcheck": {
+    "homepage": "https://www.shellcheck.net/",
+    "docs": "https://www.shellcheck.net/wiki/",
+    "repo": "https://github.com/koalaman/shellcheck",
+    "releases": "https://github.com/koalaman/shellcheck/releases"
+  },
+  "shfmt": {
+    "docs": "https://github.com/mvdan/sh#shfmt",
+    "repo": "https://github.com/mvdan/sh",
+    "releases": "https://github.com/mvdan/sh/releases"
+  },
+  "task": {
+    "homepage": "https://taskfile.dev/",
+    "docs": "https://taskfile.dev/docs/reference/schema",
+    "repo": "https://github.com/go-task/task",
+    "releases": "https://github.com/go-task/task/releases"
+  },
+  "uv": {
+    "homepage": "https://docs.astral.sh/uv/",
+    "docs": "https://docs.astral.sh/uv/reference/cli/",
+    "repo": "https://github.com/astral-sh/uv",
+    "releases": "https://github.com/astral-sh/uv/releases"
+  }
+}

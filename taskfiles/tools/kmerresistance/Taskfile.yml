@@ -1,0 +1,79 @@
+version: '3'
+
+tasks:
+  doctor: kmerresistance -v
+
+  download:
+    desc: Download Bitbucket genomicepidemiology/kmerresistance source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.2.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "kmerresistance-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://bitbucket.org/genomicepidemiology/kmerresistance/get/{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install KmerResistance from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/KmerResistance.c"
+        msg: KmerResistance source (Makefile and KmerResistance.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{.MAKE_FLAGS}} all
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/kmerresistance" "{{.PREFIX}}/bin/kmerresistance"
+
+  test:version:
+    desc: Verify kmerresistance on PATH prints its version string
+    cmds:
+      - out=$(kmerresistance -v 2>&1) && case "$out" in KmerResistance-[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify kmerresistance CLI help lists required database flags
+    cmds:
+      - out=$(kmerresistance -h) && case "$out" in *KmerResistance*-t_db*-s_db*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional KmerResistance + KMA single-end and paired-end smoke test on PATH
+    preconditions:
+      - sh: command -v kma
+        msg: kma not found on PATH (required runtime dependency for kmerresistance)
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all KmerResistance verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Correlate resistance genes (T_DB) and host species (S_DB) from R1 (or R1, R2) reads into OUTPUT
+    requires:
+      vars: [OUTPUT, R1, S_DB, T_DB]
+    preconditions:
+      - sh: command -v "{{.KMA | default "kma"}}"
+        msg: KMA executable {{.KMA | default "kma"}} not found (install kma or set KMA)
+      - sh: test -f "{{.T_DB}}.comp.b"
+        msg: Template KMA database {{.T_DB}}.comp.b not found (run kma index first)
+      - sh: test -f "{{.S_DB}}.comp.b"
+        msg: Species KMA database {{.S_DB}}.comp.b not found (run kma index -Sparse first)
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create output directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - kmerresistance {{if .R2}}-ipe "{{.R1}}" "{{.R2}}"{{else}}-i "{{.R1}}"{{end}} -o "{{.OUTPUT}}" -t_db "{{.T_DB}}" -s_db "{{.S_DB}}" {{if .ID}}-id "{{.ID}}" {{end}}{{if .DCT}}-dct "{{.DCT}}" {{end}}{{if .KMA}}-kma "{{.KMA}}" {{end}}{{.FLAGS}}

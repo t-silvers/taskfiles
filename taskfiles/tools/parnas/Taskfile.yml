@@ -1,0 +1,87 @@
+version: '3'
+
+tasks:
+  doctor: parnas -h
+
+  install:conda:
+    desc: Install Bioconda parnas into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"parnas{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install parnas via uv (optional VERSION, SOURCE, and PYTHON)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}parnas{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating parnas venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/setup.py" || test -f "{{.SOURCE}}/pyproject.toml"{{else}}true{{end}}'
+        msg: parnas setup.py or pyproject.toml not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:help:
+    desc: Verify parnas -h prints phylogenetic sampling options on PATH
+    cmds:
+      - out=$(parnas -h) && case "$out" in *--tree*--radius*--cover*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline Newick representative sampling, clustering, and subtree smoke test with parnas on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run PARNAS CLI help and offline phylogenetic sampling smoke tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  run:
+    desc: Select representative taxa or downsample TREE with parnas (set N, COVER=true with RADIUS/THRESHOLD, or EVALUATE=true with PRIOR)
+    requires:
+      vars: [TREE]
+    preconditions:
+      - sh: test -f "{{.TREE}}"
+        msg: Input tree file {{.TREE}} not found
+      - sh: '{{if or .N (eq (.COVER | default "") "true") (eq (.EVALUATE | default "") "true")}}true{{else}}false{{end}}'
+        msg: Set N, COVER=true (with RADIUS or THRESHOLD), or EVALUATE=true (with PRIOR)
+      - sh: '{{if and (eq (.COVER | default "") "true") (not (or .RADIUS .THRESHOLD))}}false{{else}}true{{end}}'
+        msg: COVER=true requires RADIUS or THRESHOLD
+      - sh: '{{if and (eq (.EVALUATE | default "") "true") (not .PRIOR)}}false{{else}}true{{end}}'
+        msg: EVALUATE=true requires PRIOR regex
+      - sh: '{{if and .NT .AA}}false{{else}}true{{end}}'
+        msg: Set at most one of NT or AA alignment
+      - sh: '{{if and .THRESHOLD (not (or .NT .AA))}}false{{else}}true{{end}}'
+        msg: THRESHOLD requires NT or AA alignment
+      - sh: '{{if .NT}}test -f "{{.NT}}"{{else}}true{{end}}'
+        msg: Nucleotide alignment {{.NT | default ""}} not found
+      - sh: '{{if .AA}}test -f "{{.AA}}"{{else}}true{{end}}'
+        msg: Amino acid alignment {{.AA | default ""}} not found
+      - sh: '{{if .WEIGHTS}}test -f "{{.WEIGHTS}}"{{else}}true{{end}}'
+        msg: Weights CSV {{.WEIGHTS | default ""}} not found
+      - sh: '{{if .COLOR}}test -d "{{.COLOR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create COLOR parent directory {{.COLOR | default "" | clean | dir}} first
+      - sh: '{{if .DIVERSITY}}test -d "{{.DIVERSITY | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create DIVERSITY parent directory {{.DIVERSITY | default "" | clean | dir}} first
+      - sh: '{{if .SUBTREE}}test -d "{{.SUBTREE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create SUBTREE parent directory {{.SUBTREE | default "" | clean | dir}} first
+      - sh: '{{if .CLUSTERS}}test -d "{{.CLUSTERS | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create CLUSTERS parent directory {{.CLUSTERS | default "" | clean | dir}} first
+    cmds:
+      - parnas -t "{{.TREE}}" {{if .N}}-n "{{.N}}" {{end}}{{if .RADIUS}}--radius "{{.RADIUS}}" {{end}}{{if eq (.COVER | default "") "true"}}--cover {{end}}{{if eq (.BINARY | default "") "true"}}--binary {{end}}{{if .PRIOR}}--prior {{.PRIOR | default "" | shellQuote}} {{end}}{{if .WEIGHTS}}--weights "{{.WEIGHTS}}" {{end}}{{if .COLOR}}--color "{{.COLOR}}" {{end}}{{if .DIVERSITY}}--diversity "{{.DIVERSITY}}" {{end}}{{if .SUBTREE}}--subtree "{{.SUBTREE}}" {{end}}{{if eq (.INCLUDE_PRIOR | default "") "true"}}--include-prior {{end}}{{if .CLUSTERS}}--clusters "{{.CLUSTERS}}" {{end}}{{if eq (.EVALUATE | default "") "true"}}--evaluate {{end}}{{if .EXCLUDE_REP}}--exclude-rep {{.EXCLUDE_REP | default "" | shellQuote}} {{end}}{{if .EXCLUDE_OBJ}}--exclude-obj {{.EXCLUDE_OBJ | default "" | shellQuote}} {{end}}{{if .EXCLUDE_FULLY}}--exclude-fully {{.EXCLUDE_FULLY | default "" | shellQuote}} {{end}}{{if .CONSTRAIN_FULLY}}--constrain-fully {{.CONSTRAIN_FULLY | default "" | shellQuote}} {{end}}{{if .THRESHOLD}}--threshold "{{.THRESHOLD}}" {{end}}{{if .NT}}--nt "{{.NT}}" {{end}}{{if .AA}}--aa "{{.AA}}" {{end}}{{.FLAGS}}

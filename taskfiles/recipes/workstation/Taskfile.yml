@@ -1,0 +1,13 @@
+version: '3'
+
+tasks:
+  health:
+    desc: Read-only workstation health report covering disk caches, Homebrew, chezmoi, and Time Machine
+    cmds:
+      - task: :ref:disk:report
+      - task: :ref:brew:outdated
+        if: command -v brew
+      - task: :ref:chezmoi:status
+        if: command -v chezmoi
+      - task: :ref:tmutil:status
+        if: test "$(uname -s)" = Darwin && command -v tmutil

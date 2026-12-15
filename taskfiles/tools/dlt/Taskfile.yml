@@ -1,0 +1,151 @@
+version: '3'
+
+tasks:
+  doctor: dlt --version
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install dlt via uv (optional EXTRAS, VERSION, PYTHON)
+    vars:
+      EXTRA_SPEC: '{{if .EXTRAS}}[{{.EXTRAS}}]{{end}}'
+      VERSION_SPEC: '{{if .VERSION}}=={{.VERSION}}{{end}}'
+      PACKAGE: dlt{{.EXTRA_SPEC}}{{.VERSION_SPEC}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating dlt venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify dlt on PATH reports version
+    cmds:
+      - out=$(dlt --version) && case "$out" in "dlt "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify dlt CLI help lists init and pipeline subcommands
+    cmds:
+      - out=$(dlt --help) && case "$out" in *init*pipeline*|*pipeline*init*) ;; *) false ;; esac
+
+  test:
+    desc: Run all dlt CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  init:
+    desc: Initialize a dlt SOURCE-to-DESTINATION pipeline project in existing DIR
+    summary: |
+      Runs `dlt init` inside an explicit existing project directory DIR so the
+      catalog repository is never modified. Generated .dlt/config.toml,
+      .dlt/secrets.toml, pipeline scripts, and requirements.txt are preserved;
+      dlt's own overwrite prompts apply unless FLAGS includes --non-interactive.
+    requires:
+      vars: [DESTINATION, DIR, SOURCE]
+    preconditions:
+      - sh: test -d "{{.DIR}}"
+        msg: Create project directory {{.DIR}} first
+    cmds:
+      - cd -- "{{.DIR}}" && dlt {{.FLAGS}} init {{.INIT_FLAGS}} "{{.SOURCE}}" "{{.DESTINATION}}"
+
+  init:sources:
+    desc: List available dlt core and verified sources
+    silent: true
+    cmds:
+      - dlt {{.FLAGS}} init --list-sources {{.INIT_FLAGS}}
+
+  init:destinations:
+    desc: List available core dlt destinations
+    silent: true
+    cmds:
+      - dlt {{.FLAGS}} init --list-destinations {{.INIT_FLAGS}}
+
+  pipeline:list:
+    desc: List local dlt pipelines (optional PIPELINES_DIR)
+    silent: true
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline --list-pipelines {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}{{.CMD_FLAGS}}
+
+  pipeline:info:
+    desc: Display state and metadata for local dlt PIPELINE (optional PIPELINES_DIR)
+    silent: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" info {{.CMD_FLAGS}}
+
+  pipeline:trace:
+    desc: Display last extract-normalize-load trace for local dlt PIPELINE (optional PIPELINES_DIR)
+    silent: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" trace {{.CMD_FLAGS}}
+
+  pipeline:schema:
+    desc: Print default schema for local dlt PIPELINE (optional PIPELINES_DIR)
+    silent: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" schema {{.CMD_FLAGS}}
+
+  pipeline:failed-jobs:
+    desc: Display failed load jobs and errors for local dlt PIPELINE (optional PIPELINES_DIR)
+    silent: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" failed-jobs {{.CMD_FLAGS}}
+
+  pipeline:show:
+    desc: Launch interactive workspace dashboard for local dlt PIPELINE (optional PIPELINES_DIR)
+    interactive: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" show {{.CMD_FLAGS}}
+
+  pipeline:sync:
+    desc: Drop local state and restore PIPELINE state and schemas from destination (optional PIPELINES_DIR)
+    prompt: Drop local state and sync dlt pipeline {{.PIPELINE}} from destination?
+    interactive: true
+    requires:
+      vars: [PIPELINE]
+    preconditions:
+      - sh: '{{if .PIPELINES_DIR}}test -d "{{.PIPELINES_DIR}}"{{else}}true{{end}}'
+        msg: Pipelines directory {{.PIPELINES_DIR | default ""}} not found
+    cmds:
+      - dlt {{.FLAGS}} pipeline {{if .PIPELINES_DIR}}--pipelines-dir "{{.PIPELINES_DIR}}" {{end}}"{{.PIPELINE}}" sync {{.CMD_FLAGS}}
+
+  telemetry:
+    desc: Show dlt anonymous telemetry status
+    silent: true
+    cmds:
+      - dlt telemetry

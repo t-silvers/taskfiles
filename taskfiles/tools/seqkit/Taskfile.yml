@@ -1,0 +1,146 @@
+version: '3'
+
+tasks:
+  doctor: seqkit version
+
+  download:
+    desc: Download shenwei356/seqkit prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.14.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "seqkit-%s-%s.tar.gz" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/shenwei356/seqkit/releases/download/v{{.VERSION}}/seqkit_{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted SeqKit binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: seqkit
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/seqkit'
+
+  install:conda:
+    desc: Install Bioconda seqkit into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"seqkit{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install SeqKit via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} seqkit
+
+  test:version:
+    desc: Verify seqkit version reports a version string on PATH
+    cmds:
+      - out=$(seqkit version) && case "$out" in "seqkit v"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify seqkit --help lists core FASTA/FASTQ subcommands on PATH
+    cmds:
+      - out=$(seqkit --help) && case "$out" in *stats*) ;; *) false ;; esac && case "$out" in *grep*) ;; *) false ;; esac && case "$out" in *fx2tab*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline FASTA manipulation smoke test (stats, seq, grep, fx2tab, subseq, sample) on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all SeqKit version, help, and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  stats:
+    desc: Compute FASTA/FASTQ summary statistics via seqkit stats
+    silent: true
+    preconditions:
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit stats {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if eq (.ALL | default "") "true"}}--all {{end}}{{if eq (.TABULAR | default "") "true"}}--tabular {{end}}{{if eq (.BASENAME | default "") "true"}}--basename {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}
+
+  seq:
+    desc: Transform or filter FASTA/FASTQ sequences via seqkit seq
+    silent: true
+    preconditions:
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit seq {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .MIN_LEN}}--min-len "{{.MIN_LEN}}" {{end}}{{if .MAX_LEN}}--max-len "{{.MAX_LEN}}" {{end}}{{if .MIN_QUAL}}--min-qual "{{.MIN_QUAL}}" {{end}}{{if .MAX_QUAL}}--max-qual "{{.MAX_QUAL}}" {{end}}{{if .LINE_WIDTH}}--line-width "{{.LINE_WIDTH}}" {{end}}{{if eq (.REVERSE_COMP | default "") "true"}}--reverse --complement {{end}}{{if eq (.REMOVE_GAPS | default "") "true"}}--remove-gaps {{end}}{{if eq (.UPPER | default "") "true"}}--upper-case {{end}}{{if eq (.LOWER | default "") "true"}}--lower-case {{end}}{{if eq (.NAME_ONLY | default "") "true"}}--name {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}
+
+  grep:
+    desc: Search and filter FASTA/FASTQ records by ID, header, or sequence via seqkit grep
+    silent: true
+    preconditions:
+      - sh: '{{if or .PATTERN .PATTERN_FILE .FLAGS}}true{{else}}false{{end}}'
+        msg: Set PATTERN, PATTERN_FILE, or FLAGS for seqkit grep
+      - sh: '{{if .PATTERN_FILE}}test -f "{{.PATTERN_FILE}}"{{else}}true{{end}}'
+        msg: Pattern file {{.PATTERN_FILE | default ""}} not found
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit grep {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .PATTERN}}--pattern {{.PATTERN | shellQuote}} {{end}}{{if .PATTERN_FILE}}--pattern-file "{{.PATTERN_FILE}}" {{end}}{{if eq (.BY_NAME | default "") "true"}}--by-name {{end}}{{if eq (.BY_SEQ | default "") "true"}}--by-seq {{end}}{{if eq (.USE_REGEXP | default "") "true"}}--use-regexp {{end}}{{if eq (.IGNORE_CASE | default "") "true"}}--ignore-case {{end}}{{if eq (.INVERT | default "") "true"}}--invert-match {{end}}{{if .MAX_MISMATCH}}--max-mismatch "{{.MAX_MISMATCH}}" {{end}}{{if eq (.DEGENERATE | default "") "true"}}--degenerate {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}
+
+  fx2tab:
+    desc: Convert FASTA/FASTQ records to tabular TSV via seqkit fx2tab
+    silent: true
+    preconditions:
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit fx2tab {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if eq (.NAME_ONLY | default "") "true"}}--name {{end}}{{if eq (.ONLY_ID | default "") "true"}}--only-id {{end}}{{if eq (.LENGTH | default "") "true"}}--length {{end}}{{if eq (.GC | default "") "true"}}--gc {{end}}{{if eq (.AVG_QUAL | default "") "true"}}--avg-qual {{end}}{{if eq (.HEADER | default "") "true"}}--header-line {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}
+
+  subseq:
+    desc: Extract FASTA/FASTQ subsequences by 1-based REGION, BED, or GTF coordinates via seqkit subseq
+    silent: true
+    preconditions:
+      - sh: '{{if or .REGION .BED .GTF .FLAGS}}true{{else}}false{{end}}'
+        msg: Set REGION, BED, GTF, or FLAGS for seqkit subseq
+      - sh: '{{if .BED}}test -f "{{.BED}}"{{else}}true{{end}}'
+        msg: BED file {{.BED | default ""}} not found
+      - sh: '{{if .GTF}}test -f "{{.GTF}}"{{else}}true{{end}}'
+        msg: GTF file {{.GTF | default ""}} not found
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit subseq {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .REGION}}--region "{{.REGION}}" {{end}}{{if .BED}}--bed "{{.BED}}" {{end}}{{if .GTF}}--gtf "{{.GTF}}" {{end}}{{if .UPSTREAM}}--upstream "{{.UPSTREAM}}" {{end}}{{if .DOWNSTREAM}}--downstream "{{.DOWNSTREAM}}" {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}
+
+  sample:
+    desc: Subsample FASTA/FASTQ records by NUMBER or PROPORTION with optional SEED via seqkit sample
+    silent: true
+    preconditions:
+      - sh: '{{if and .NUMBER .PROPORTION}}false{{else if or .NUMBER .PROPORTION .FLAGS}}true{{else}}false{{end}}'
+        msg: Set one of NUMBER or PROPORTION (or pass FLAGS) for seqkit sample
+      - sh: '{{if .INPUT}}test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input sequence file {{.INPUT | default ""}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - seqkit sample {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .NUMBER}}--number "{{.NUMBER}}" {{end}}{{if .PROPORTION}}--proportion "{{.PROPORTION}}" {{end}}{{if .SEED}}--rand-seed "{{.SEED}}" {{end}}{{if eq (.TWO_PASS | default "") "true"}}--two-pass {{end}}{{if .OUTPUT}}--out-file "{{.OUTPUT}}" {{end}}{{.FLAGS}} {{if .INPUT}}"{{.INPUT}}"{{else if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}-{{end}}

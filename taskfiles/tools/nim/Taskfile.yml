@@ -1,0 +1,130 @@
+version: '3'
+
+tasks:
+  doctor: nim --version
+
+  download:
+    desc: Download official prebuilt Nim release tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.4.4"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}{{if eq ARCH "arm64"}}macosx_arm64{{else}}macosx_x64{{end}}{{else}}{{if eq ARCH "arm64"}}linux_arm64{{else}}linux_x64{{end}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "nim-%s-%s.tar.xz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - linux_x64
+            - linux_arm64
+            - macosx_arm64
+            - macosx_x64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://nim-lang.org/download/nim-{{.VERSION}}-{{.PLATFORM}}.tar.xz
+
+  download:source:
+    desc: Download official Nim C-bootstrapped source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.4.4"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "nim-%s.tar.xz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://nim-lang.org/download/nim-{{.VERSION}}.tar.xz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt Nim distribution tree from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/nim"
+        msg: Prebuilt nim binary not found in {{.SOURCE}}/bin
+      - sh: test -d "{{.SOURCE}}/lib"
+        msg: Nim standard library directory not found in {{.SOURCE}}/lib
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - cp -Rp -- "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:homebrew:
+    desc: Install Nim via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install nim
+    cmds:
+      - brew install {{.FLAGS}} nim
+
+  install:conda:
+    desc: Install conda-forge nim into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"nim{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify nim --version prints a Nim Compiler version banner on PATH
+    cmds:
+      - out=$(nim --version) && case "$out" in *"Nim Compiler Version "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify nim --help lists core compiler commands on PATH
+    cmds:
+      - out=$(nim --help) && case "$out" in *compile*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Compile and run an offline Nim program in an isolated temp workspace on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Nim version, help, and offline compile-and-run smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  compile:
+    desc: Compile Nim SOURCE file (optional OUTPUT, BACKEND default c, RELEASE=true, DANGER=true, MM, THREADS=true)
+    vars:
+      BACKEND: '{{.BACKEND | default "c"}}'
+    requires:
+      vars:
+        - SOURCE
+        - name: BACKEND
+          enum: [c, cpp, objc, js]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: Nim source file {{.SOURCE}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if and (eq (.RELEASE | default "") "true") (eq (.DANGER | default "") "true")}}false{{else}}true{{end}}'
+        msg: Set at most one of RELEASE=true or DANGER=true
+    cmds:
+      - nim "{{.BACKEND}}" {{if eq (.RELEASE | default "") "true"}}-d:release {{end}}{{if eq (.DANGER | default "") "true"}}-d:danger {{end}}{{if .MM}}--mm:"{{.MM}}" {{end}}{{if eq (.THREADS | default "") "true"}}--threads:on {{end}}{{if .OUTPUT}}--out:"{{.OUTPUT}}" {{end}}{{.FLAGS}} "{{.SOURCE}}"
+
+  run:
+    desc: Compile and execute Nim SOURCE file (optional RELEASE=true, MM, and program args after --)
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: Nim source file {{.SOURCE}} not found
+    cmds:
+      - nim r {{if eq (.RELEASE | default "") "true"}}-d:release {{end}}{{if .MM}}--mm:"{{.MM}}" {{end}}{{.FLAGS}} "{{.SOURCE}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  check:
+    desc: Type-check Nim SOURCE file without compiling or linking
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}"
+        msg: Nim source file {{.SOURCE}} not found
+    cmds:
+      - nim check {{.FLAGS}} "{{.SOURCE}}"

@@ -1,0 +1,213 @@
+version: '3'
+
+tasks:
+  doctor: conda --version
+
+  download:miniforge:
+    desc: Download Miniforge3 installer script for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "26.9.4-2"}}'
+      DEFAULT_OS: '{{if eq OS "darwin"}}MacOSX{{else if eq OS "linux"}}Linux{{else}}{{OS}}{{end}}'
+      DEFAULT_ARCH: '{{if eq ARCH "amd64"}}x86_64{{else if and (eq ARCH "arm64") (eq OS "linux")}}aarch64{{else}}{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" .DEFAULT_OS .DEFAULT_ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "Miniforge3-%s-%s.sh" .VERSION .PLATFORM)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/conda-forge/miniforge/releases/download/{{.VERSION}}/Miniforge3-{{.VERSION}}-{{.PLATFORM}}.sh
+
+  download:miniforge:sha256:
+    desc: Download Miniforge3 SHA-256 checksum file for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "26.9.4-2"}}'
+      DEFAULT_OS: '{{if eq OS "darwin"}}MacOSX{{else if eq OS "linux"}}Linux{{else}}{{OS}}{{end}}'
+      DEFAULT_ARCH: '{{if eq ARCH "amd64"}}x86_64{{else if and (eq ARCH "arm64") (eq OS "linux")}}aarch64{{else}}{{ARCH}}{{end}}'
+      PLATFORM: '{{.PLATFORM | default (printf "%s-%s" .DEFAULT_OS .DEFAULT_ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "Miniforge3-%s-%s.sh.sha256" .VERSION .PLATFORM)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/conda-forge/miniforge/releases/download/{{.VERSION}}/Miniforge3-{{.VERSION}}-{{.PLATFORM}}.sh.sha256
+
+  install:miniforge:
+    desc: Run downloaded Miniforge3 INSTALLER in batch mode into new PREFIX (optional SHA256 verification)
+    requires:
+      vars: [INSTALLER, PREFIX]
+    preconditions:
+      - sh: test -f "{{.INSTALLER}}"
+        msg: Miniforge3 installer {{.INSTALLER}} not found
+      - sh: '{{if .SHA256}}test -f "{{.SHA256}}"{{else}}true{{end}}'
+        msg: Checksum file {{.SHA256 | default ""}} not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - SHA256="{{.SHA256}}" "{{.TASKFILE_DIR}}/install-miniforge.sh" "{{.INSTALLER}}" "{{.PREFIX}}" {{.FLAGS}}
+
+  install:homebrew:
+    desc: Install Miniforge (conda and mamba) via Homebrew cask
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install Miniforge
+    cmds:
+      - brew install --cask {{.FLAGS}} miniforge
+
+  test:version:
+    desc: Verify conda on PATH reports version
+    cmds:
+      - out=$(conda --version) && case "$out" in "conda "*) ;; *) false ;; esac
+
+  test:info:
+    desc: Verify conda info reports active installation details
+    cmds:
+      - out=$(conda info) && case "$out" in *"conda version"*) ;; *) false ;; esac
+
+  test:
+    desc: Run conda version and info smoke tests
+    cmds:
+      - task: test:version
+      - task: test:info
+
+  info:
+    desc: Display conda installation, channels, and environment metadata
+    silent: true
+    cmds:
+      - conda info {{.FLAGS}}
+
+  config:show:
+    desc: Display resolved conda configuration (optional KEY)
+    silent: true
+    cmds:
+      - conda config --show {{if .KEY}}"{{.KEY}}" {{end}}{{.FLAGS}}
+
+  config:sources:
+    desc: Display conda configuration file sources and precedence
+    silent: true
+    cmds:
+      - conda config --show-sources {{.FLAGS}}
+
+  config:set:
+    desc: Set conda configuration KEY to VALUE (optional FILE target)
+    requires:
+      vars: [KEY, VALUE]
+    preconditions:
+      - sh: '{{if .FILE}}test -d "{{.FILE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create config parent directory {{.FILE | default "" | clean | dir}} first
+    cmds:
+      - conda config {{if .FILE}}--file "{{.FILE}}" {{end}}--set "{{.KEY}}" "{{.VALUE}}" {{.FLAGS}}
+
+  config:channel:add:
+    desc: Prepend CHANNEL to conda channels configuration (optional FILE target)
+    requires:
+      vars: [CHANNEL]
+    preconditions:
+      - sh: '{{if .FILE}}test -d "{{.FILE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create config parent directory {{.FILE | default "" | clean | dir}} first
+    cmds:
+      - conda config {{if .FILE}}--file "{{.FILE}}" {{end}}--prepend channels "{{.CHANNEL}}" {{.FLAGS}}
+
+  create:
+    desc: Create a conda environment from PACKAGES into NAME or PREFIX (optional CHANNEL)
+    requires:
+      vars: [PACKAGES]
+    preconditions:
+      - sh: '{{if or .NAME .PREFIX}}true{{else}}false{{end}}'
+        msg: Set either NAME or PREFIX
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - conda create {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{if .CHANNEL}}-c "{{.CHANNEL}}" {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  env:create:
+    desc: Create a conda environment from environment YAML FILE (optional NAME or PREFIX)
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Environment file {{.FILE}} not found
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - conda env create {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}-f "{{.FILE}}" {{.FLAGS}}
+
+  env:update:
+    desc: Update a conda environment from environment YAML FILE (optional NAME or PREFIX)
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: Environment file {{.FILE}} not found
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+    cmds:
+      - conda env update {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}-f "{{.FILE}}" {{.FLAGS}}
+
+  env:list:
+    desc: List known conda environments
+    silent: true
+    cmds:
+      - conda env list {{.FLAGS}}
+
+  env:export:
+    desc: Export a conda environment specification (set FROM_HISTORY=true or OUTPUT path)
+    silent: true
+    preconditions:
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - conda env export {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{if eq .FROM_HISTORY "true"}}--from-history {{end}}{{if .OUTPUT}}-f "{{.OUTPUT}}" {{end}}{{.FLAGS}}
+
+  env:remove:
+    desc: Remove a conda environment by NAME or PREFIX
+    prompt: Remove conda environment {{if .NAME}}{{.NAME}}{{else}}{{.PREFIX}}{{end}}?
+    preconditions:
+      - sh: '{{if or .NAME .PREFIX}}true{{else}}false{{end}}'
+        msg: Set either NAME or PREFIX
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+    cmds:
+      - conda env remove {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.FLAGS}}
+
+  install:
+    desc: Install PACKAGES into a conda environment (optional NAME, PREFIX, or CHANNEL)
+    requires:
+      vars: [PACKAGES]
+    preconditions:
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+    cmds:
+      - conda install {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{if .CHANNEL}}-c "{{.CHANNEL}}" {{end}}{{.FLAGS}} {{.PACKAGES}}
+
+  list:
+    desc: List installed packages in a conda environment (optional NAME or PREFIX)
+    silent: true
+    preconditions:
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+    cmds:
+      - conda list {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.FLAGS}}
+
+  run:
+    desc: Run a command inside a conda environment without shell activation (pass command after --)
+    preconditions:
+      - sh: '{{if or .NAME .PREFIX}}true{{else}}false{{end}}'
+        msg: Set either NAME or PREFIX
+      - sh: '{{if and .NAME .PREFIX}}false{{else}}true{{end}}'
+        msg: Specify either NAME or PREFIX, not both
+    cmds:
+      - conda run {{if .NAME}}-n "{{.NAME}}" {{end}}{{if .PREFIX}}-p "{{.PREFIX}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  clean:
+    desc: Remove unused conda caches and tarballs (defaults to -a; override with FLAGS)
+    vars:
+      CLEAN_FLAGS: '{{.FLAGS | default "-a"}}'
+    cmds:
+      - conda clean {{.CLEAN_FLAGS}}

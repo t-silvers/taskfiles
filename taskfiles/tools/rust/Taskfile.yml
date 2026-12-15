@@ -1,0 +1,226 @@
+version: '3'
+
+tasks:
+  doctor: rustc --version
+
+  download:rustup-init:
+    desc: Download official rustup-init.sh bootstrap script to OUTPUT (default rustup-init.sh)
+    vars:
+      OUTPUT: '{{.OUTPUT | default "rustup-init.sh"}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://sh.rustup.rs
+
+  install:rustup:
+    desc: Run downloaded rustup-init SCRIPT non-interactively into isolated PREFIX (CARGO_HOME=PREFIX/cargo, RUSTUP_HOME=PREFIX/rustup)
+    vars:
+      NO_MODIFY_PATH: '{{.NO_MODIFY_PATH | default "true"}}'
+      PROFILE: '{{.PROFILE | default "default"}}'
+      TOOLCHAIN: '{{.TOOLCHAIN | default "stable"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SCRIPT
+        - name: NO_MODIFY_PATH
+          enum: ['true', 'false']
+        - name: PROFILE
+          enum: [minimal, default, complete]
+    preconditions:
+      - sh: test -f "{{.SCRIPT}}"
+        msg: rustup-init script {{.SCRIPT}} not found
+      - sh: test -d "{{.PREFIX | default "" | clean | dir}}"
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+      - sh: test ! -e "{{.PREFIX | clean}}" && test ! -L "{{.PREFIX | clean}}"
+        msg: Install prefix {{.PREFIX}} already exists
+    cmds:
+      - mkdir -p -- "{{.PREFIX}}/cargo" "{{.PREFIX}}/rustup"
+      - CARGO_HOME="{{.PREFIX}}/cargo" RUSTUP_HOME="{{.PREFIX}}/rustup" RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -- "{{.SCRIPT}}" -y {{if eq .NO_MODIFY_PATH "true"}}--no-modify-path {{end}}--default-toolchain "{{.TOOLCHAIN}}" --profile "{{.PROFILE}}" {{.FLAGS}}
+
+  install:homebrew:
+    desc: Install Rust (rustc and cargo) via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install rust
+    cmds:
+      - brew install {{.FLAGS}} rust
+
+  install:conda:
+    desc: Install conda-forge Rust into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"rust{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify rustc and cargo report version banners on PATH
+    cmds:
+      - out=$(rustc --version) && case "$out" in "rustc "[0-9]*) ;; *) false ;; esac
+      - out=$(cargo --version) && case "$out" in "cargo "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify rustc and cargo print CLI usage on PATH
+    cmds:
+      - 'out=$(rustc --help) && case "$out" in *"Usage: rustc"*) ;; *) false ;; esac'
+      - out=$(cargo --help) && case "$out" in *build*check*test* | *check*build*test*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Compile and run an isolated offline Rust binary via rustc and cargo on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run Rust version, help, and offline compile-and-run smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  rustup:show:
+    desc: Show active and installed rustup toolchains and targets (optional VERBOSE=true)
+    silent: true
+    vars:
+      VERBOSE: '{{.VERBOSE | default "false"}}'
+    requires:
+      vars:
+        - name: VERBOSE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v rustup
+        msg: rustup is required for toolchain management
+    cmds:
+      - rustup show {{if eq .VERBOSE "true"}}--verbose {{end}}{{.FLAGS}}
+
+  rustup:toolchain:install:
+    desc: Install a Rust TOOLCHAIN via rustup (optional PROFILE minimal|default|complete, COMPONENTS, TARGETS, FLAGS)
+    vars:
+      PROFILE: '{{.PROFILE | default "default"}}'
+    requires:
+      vars:
+        - TOOLCHAIN
+        - name: PROFILE
+          enum: [minimal, default, complete]
+    preconditions:
+      - sh: command -v rustup
+        msg: rustup is required to install toolchains
+    cmds:
+      - rustup toolchain install --profile "{{.PROFILE}}" {{if .COMPONENTS}}-c "{{.COMPONENTS}}" {{end}}{{if .TARGETS}}-t "{{.TARGETS}}" {{end}}{{.FLAGS}} "{{.TOOLCHAIN}}"
+
+  rustup:update:
+    desc: Update installed rustup toolchains and rustup itself (optional TOOLCHAIN, FLAGS)
+    preconditions:
+      - sh: command -v rustup
+        msg: rustup is required to update toolchains
+    cmds:
+      - rustup update {{.FLAGS}}{{if .TOOLCHAIN}} "{{.TOOLCHAIN}}"{{end}}
+
+  rustup:component:add:
+    desc: Add a rustup COMPONENT such as clippy, rustfmt, or rust-analyzer (optional TOOLCHAIN, FLAGS)
+    requires:
+      vars: [COMPONENT]
+    preconditions:
+      - sh: command -v rustup
+        msg: rustup is required to add components
+    cmds:
+      - rustup component add {{if .TOOLCHAIN}}--toolchain "{{.TOOLCHAIN}}" {{end}}{{.FLAGS}} "{{.COMPONENT}}"
+
+  rustup:target:add:
+    desc: Add a cross-compilation TARGET triple via rustup (optional TOOLCHAIN, FLAGS)
+    requires:
+      vars: [TARGET]
+    preconditions:
+      - sh: command -v rustup
+        msg: rustup is required to add targets
+    cmds:
+      - rustup target add {{if .TOOLCHAIN}}--toolchain "{{.TOOLCHAIN}}" {{end}}{{.FLAGS}} "{{.TARGET}}"
+
+  cargo:check:
+    desc: Type-check the current Cargo package or workspace without producing binaries (optional LOCKED, OFFLINE, FLAGS)
+    vars:
+      LOCKED: '{{.LOCKED | default "false"}}'
+      OFFLINE: '{{.OFFLINE | default "false"}}'
+    requires:
+      vars:
+        - name: LOCKED
+          enum: ['true', 'false']
+        - name: OFFLINE
+          enum: ['true', 'false']
+    cmds:
+      - cargo check {{if eq .LOCKED "true"}}--locked {{end}}{{if eq .OFFLINE "true"}}--offline {{end}}{{.FLAGS}}
+
+  cargo:build:
+    desc: Build the current Cargo package or workspace (optional RELEASE, LOCKED, OFFLINE, FLAGS)
+    vars:
+      LOCKED: '{{.LOCKED | default "false"}}'
+      OFFLINE: '{{.OFFLINE | default "false"}}'
+      RELEASE: '{{.RELEASE | default "false"}}'
+    requires:
+      vars:
+        - name: LOCKED
+          enum: ['true', 'false']
+        - name: OFFLINE
+          enum: ['true', 'false']
+        - name: RELEASE
+          enum: ['true', 'false']
+    cmds:
+      - cargo build {{if eq .RELEASE "true"}}--release {{end}}{{if eq .LOCKED "true"}}--locked {{end}}{{if eq .OFFLINE "true"}}--offline {{end}}{{.FLAGS}}
+
+  cargo:test:
+    desc: Run Cargo tests (optional RELEASE, LOCKED, OFFLINE, FLAGS, and test runner args after --)
+    vars:
+      LOCKED: '{{.LOCKED | default "false"}}'
+      OFFLINE: '{{.OFFLINE | default "false"}}'
+      RELEASE: '{{.RELEASE | default "false"}}'
+    requires:
+      vars:
+        - name: LOCKED
+          enum: ['true', 'false']
+        - name: OFFLINE
+          enum: ['true', 'false']
+        - name: RELEASE
+          enum: ['true', 'false']
+    cmds:
+      - cargo test {{if eq .RELEASE "true"}}--release {{end}}{{if eq .LOCKED "true"}}--locked {{end}}{{if eq .OFFLINE "true"}}--offline {{end}}{{.FLAGS}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  cargo:fmt:
+    desc: Format Rust files via cargo fmt (set CHECK=true for read-only CI check)
+    vars:
+      CHECK: '{{.CHECK | default "false"}}'
+    requires:
+      vars:
+        - name: CHECK
+          enum: ['true', 'false']
+    cmds:
+      - cargo fmt {{if eq .CHECK "true"}}--check {{end}}{{.FLAGS}}
+
+  cargo:clippy:
+    desc: Lint Rust code with Clippy (optional ALL_TARGETS=true, DENY_WARNINGS=true, FLAGS)
+    vars:
+      ALL_TARGETS: '{{.ALL_TARGETS | default "false"}}'
+      DENY_WARNINGS: '{{.DENY_WARNINGS | default "false"}}'
+    requires:
+      vars:
+        - name: ALL_TARGETS
+          enum: ['true', 'false']
+        - name: DENY_WARNINGS
+          enum: ['true', 'false']
+    cmds:
+      - cargo clippy {{if eq .ALL_TARGETS "true"}}--all-targets {{end}}{{.FLAGS}}{{if eq .DENY_WARNINGS "true"}} -- -D warnings{{end}}
+
+  cargo:clean:
+    desc: Remove Cargo build artifacts in target/
+    cmds:
+      - cargo clean {{.FLAGS}}
+
+  rustc:explain:
+    desc: Print rustc documentation for compiler error CODE (for example E0382)
+    silent: true
+    requires:
+      vars: [CODE]
+    cmds:
+      - rustc --explain "{{.CODE}}"

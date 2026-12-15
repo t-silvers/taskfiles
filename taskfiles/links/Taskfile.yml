@@ -1,0 +1,54 @@
+version: '3'
+
+tasks:
+  list:
+    desc: List tools with curated online resource links (optional JSON=true)
+    silent: true
+    vars:
+      JSON: '{{.JSON | default "false"}}'
+    requires:
+      vars:
+        - name: JSON
+          enum: ['true', 'false']
+    cmds:
+      - '"{{.TASKFILE_DIR}}/links.py" list{{if eq .JSON "true"}} --json{{end}}'
+
+  show:
+    desc: Print curated URLs for TOOL (optional KIND such as docs, homepage, repo, releases)
+    silent: true
+    requires:
+      vars: [TOOL]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/links.py" show "{{.TOOL}}"{{if .KIND}} "{{.KIND}}"{{end}}'
+
+  open:
+    desc: Open curated online resource URL for TOOL in the default browser (optional KIND; defaults to docs, homepage, then repo)
+    requires:
+      vars: [TOOL]
+    cmds:
+      - |
+        url=$("{{.TASKFILE_DIR}}/links.py" resolve "{{.TOOL}}"{{if .KIND}} "{{.KIND}}"{{end}})
+        if [ "$(uname -s)" = Darwin ] && command -v open >/dev/null 2>&1; then
+          open "$url"
+        elif command -v xdg-open >/dev/null 2>&1; then
+          xdg-open "$url"
+        else
+          printf '%s\n' "$url"
+        fi
+
+  check:
+    desc: Verify curated URLs in links.json with lychee (optional OFFLINE=true, FLAGS)
+    cmds:
+      - task: :ref:lychee:check
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          INPUT: '{{.TASKFILE_DIR}}/links.json'
+          OFFLINE: '{{.OFFLINE}}'
+
+  'open:*':
+    desc: Open curated online resource URL for matched tool in the default browser (optional KIND)
+    cmds:
+      - task: open
+        vars:
+          KIND: '{{.KIND}}'
+          TOOL: '{{index .MATCH 0}}'

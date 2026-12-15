@@ -1,0 +1,76 @@
+version: '3'
+
+tasks:
+  doctor: prokka --version
+
+  install:conda:
+    desc: Create a new conda environment for Prokka from Bioconda (set ENV or PREFIX; optional VERSION)
+    cmds:
+      - task: :ref:conda:create
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::prokka{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Prokka via Homebrew (brewsci/bio/prokka)
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/prokka
+
+  test:version:
+    desc: Verify prokka --version reports a version string on PATH
+    cmds:
+      - out=$(prokka --version 2>&1) && case "$out" in *prokka\ [0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify prokka --help prints core annotation options on PATH
+    cmds:
+      - out=$(prokka --help 2>&1) && case "$out" in *--outdir*) ;; *) false ;; esac && case "$out" in *--prefix*) ;; *) false ;; esac && case "$out" in *--kingdom*) ;; *) false ;; esac
+
+  test:listdb:
+    desc: Verify prokka --listdb detects indexed annotation databases on PATH
+    cmds:
+      - out=$(prokka --listdb 2>&1) && case "$out" in *Kingdoms:*) ;; *) false ;; esac
+
+  test:
+    desc: Run all Prokka version, help, and database listing tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:listdb
+
+  setupdb:
+    desc: Index installed Prokka sequence and HMM databases via prokka --setupdb (optional DBDIR)
+    preconditions:
+      - sh: '{{if .DBDIR}}test -d "{{.DBDIR}}"{{else}}true{{end}}'
+        msg: Prokka database directory {{.DBDIR | default ""}} not found
+    cmds:
+      - prokka --setupdb {{if .DBDIR}}--dbdir "{{.DBDIR}}" {{end}}{{.FLAGS}}
+
+  listdb:
+    desc: List installed and indexed Prokka databases via prokka --listdb (optional DBDIR)
+    silent: true
+    preconditions:
+      - sh: '{{if .DBDIR}}test -d "{{.DBDIR}}"{{else}}true{{end}}'
+        msg: Prokka database directory {{.DBDIR | default ""}} not found
+    cmds:
+      - prokka --listdb {{if .DBDIR}}--dbdir "{{.DBDIR}}" {{end}}{{.FLAGS}}
+
+  annotate:
+    desc: Annotate prokaryotic genome assembly INPUT FASTA into OUTDIR with Prokka
+    requires:
+      vars: [INPUT, OUTDIR]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input FASTA {{.INPUT}} not found
+      - sh: test -d "{{.OUTDIR | clean | dir}}"
+        msg: Create OUTDIR parent directory {{.OUTDIR | clean | dir}} first
+      - sh: '{{if .DBDIR}}test -d "{{.DBDIR}}"{{else}}true{{end}}'
+        msg: Prokka database directory {{.DBDIR | default ""}} not found
+    cmds:
+      - prokka --outdir "{{.OUTDIR}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .CPUS}}--cpus "{{.CPUS}}" {{end}}{{if .KINGDOM}}--kingdom "{{.KINGDOM}}" {{end}}{{if .LOCUSTAG}}--locustag "{{.LOCUSTAG}}" {{end}}{{if .GENUS}}--genus "{{.GENUS}}" {{end}}{{if .SPECIES}}--species "{{.SPECIES}}" {{end}}{{if .STRAIN}}--strain "{{.STRAIN}}" {{end}}{{if eq (.USEGENUS | default "") "true"}}--usegenus {{end}}{{if eq (.COMPLIANT | default "") "true"}}--compliant {{end}}{{if eq (.METAGENOME | default "") "true"}}--metagenome {{end}}{{if eq (.FORCE | default "") "true"}}--force {{end}}{{if .DBDIR}}--dbdir "{{.DBDIR}}" {{end}}{{.FLAGS}} "{{.INPUT}}"

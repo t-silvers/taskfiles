@@ -1,0 +1,178 @@
+version: '3'
+
+tasks:
+  doctor: julia --version
+
+  download:
+    desc: Download official JuliaLang prebuilt release tarball for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.13.5"}}'
+      MINOR: '{{$p := splitList "." .VERSION}}{{index $p 0}}.{{index $p 1}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}{{if eq ARCH "arm64"}}macaarch64{{else}}mac64{{end}}{{else}}{{if eq ARCH "arm64"}}linux-aarch64{{else}}linux-x86_64{{end}}{{end}}'
+      URL_PATH: '{{if eq .PLATFORM "linux-x86_64"}}linux/x64{{else if eq .PLATFORM "linux-aarch64"}}linux/aarch64{{else if eq .PLATFORM "mac64"}}mac/x64{{else}}mac/aarch64{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "julia-%s-%s.tar.gz" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - linux-x86_64
+            - linux-aarch64
+            - mac64
+            - macaarch64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://julialang-s3.julialang.org/bin/{{.URL_PATH}}/{{.MINOR}}/julia-{{.VERSION}}-{{.PLATFORM}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted Julia distribution tree from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/bin/julia"
+        msg: Prebuilt julia binary not found in {{.SOURCE}}/bin
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - cp -Rp -- "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:juliaup:homebrew:
+    desc: Install juliaup (official Julia version multiplexer) via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} juliaup
+
+  install:homebrew:
+    desc: Install standalone Julia formula via Homebrew (conflicts with juliaup formula)
+    cmds:
+      - brew install {{.FLAGS}} julia
+
+  install:conda:
+    desc: Install Julia from conda-forge into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"julia{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  juliaup:status:
+    desc: Show installed Julia channels and versions managed by juliaup
+    silent: true
+    preconditions:
+      - sh: command -v juliaup
+        msg: juliaup not found
+    cmds:
+      - juliaup status {{.FLAGS}}
+
+  juliaup:add:
+    desc: Install a Julia CHANNEL (default release; e.g. release, lts, 1.13) via juliaup
+    vars:
+      CHANNEL: '{{.CHANNEL | default "release"}}'
+    preconditions:
+      - sh: command -v juliaup
+        msg: juliaup not found
+    cmds:
+      - juliaup add "{{.CHANNEL}}" {{.FLAGS}}
+
+  juliaup:default:
+    desc: Set the default Julia CHANNEL via juliaup
+    requires:
+      vars: [CHANNEL]
+    preconditions:
+      - sh: command -v juliaup
+        msg: juliaup not found
+    cmds:
+      - juliaup default "{{.CHANNEL}}" {{.FLAGS}}
+
+  juliaup:update:
+    desc: Update installed Julia channels via juliaup (optional CHANNEL)
+    preconditions:
+      - sh: command -v juliaup
+        msg: juliaup not found
+    cmds:
+      - juliaup update{{if .CHANNEL}} "{{.CHANNEL}}"{{end}} {{.FLAGS}}
+
+  test:version:
+    desc: Verify julia on PATH prints a Julia version header
+    cmds:
+      - out=$(julia --version) && case "$out" in "julia version "[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run isolated non-interactive Julia expression evaluation smoke test on PATH
+    cmds:
+      - out=$(julia --startup-file=no --history-file=no -e 'println(6 * 7)') && test "$out" = 42
+
+  test:
+    desc: Run Julia version and expression evaluation smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  eval:
+    desc: Evaluate Julia EXPR via julia -e (optional PROJECT, THREADS, STARTUP_FILE, FLAGS)
+    silent: true
+    requires:
+      vars: [EXPR]
+    cmds:
+      - julia {{if .PROJECT}}--project="{{.PROJECT}}" {{end}}{{if .THREADS}}--threads="{{.THREADS}}" {{end}}{{if .STARTUP_FILE}}--startup-file="{{.STARTUP_FILE}}" {{end}}{{.FLAGS}} -e {{.EXPR | shellQuote}}{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  run:
+    desc: Execute Julia SCRIPT file (optional PROJECT, THREADS, STARTUP_FILE, FLAGS, and args after --)
+    requires:
+      vars: [SCRIPT]
+    preconditions:
+      - sh: test -f "{{.SCRIPT}}"
+        msg: Julia script {{.SCRIPT}} not found
+    cmds:
+      - julia {{if .PROJECT}}--project="{{.PROJECT}}" {{end}}{{if .THREADS}}--threads="{{.THREADS}}" {{end}}{{if .STARTUP_FILE}}--startup-file="{{.STARTUP_FILE}}" {{end}}{{.FLAGS}} "{{.SCRIPT}}"{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  repl:
+    desc: Launch an interactive Julia REPL (optional PROJECT, THREADS, FLAGS)
+    interactive: true
+    cmds:
+      - julia {{if .PROJECT}}--project="{{.PROJECT}}" {{end}}{{if .THREADS}}--threads="{{.THREADS}}" {{end}}{{.FLAGS}}
+
+  project:instantiate:
+    desc: Download and precompile dependencies for Julia PROJECT (default current directory)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+    preconditions:
+      - sh: test -d "{{.PROJECT}}"
+        msg: Julia project directory {{.PROJECT}} not found
+    cmds:
+      - julia --startup-file=no --project="{{.PROJECT}}" {{.FLAGS}} -e 'using Pkg; Pkg.instantiate()'
+
+  project:resolve:
+    desc: Resolve Manifest.toml from Project.toml for Julia PROJECT (default current directory)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+    preconditions:
+      - sh: test -d "{{.PROJECT}}"
+        msg: Julia project directory {{.PROJECT}} not found
+    cmds:
+      - julia --startup-file=no --project="{{.PROJECT}}" {{.FLAGS}} -e 'using Pkg; Pkg.resolve()'
+
+  project:status:
+    desc: Display installed packages and manifest status for Julia PROJECT (default current directory)
+    silent: true
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+    preconditions:
+      - sh: test -d "{{.PROJECT}}"
+        msg: Julia project directory {{.PROJECT}} not found
+    cmds:
+      - julia --startup-file=no --project="{{.PROJECT}}" {{.FLAGS}} -e 'using Pkg; Pkg.status()'
+
+  project:test:
+    desc: Run the Pkg test suite for Julia PROJECT (default current directory)
+    vars:
+      PROJECT: '{{.PROJECT | default "."}}'
+    preconditions:
+      - sh: test -d "{{.PROJECT}}"
+        msg: Julia project directory {{.PROJECT}} not found
+    cmds:
+      - julia --startup-file=no --project="{{.PROJECT}}" {{.FLAGS}} -e 'using Pkg; Pkg.test()'

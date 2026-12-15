@@ -1,0 +1,132 @@
+version: '3'
+
+tasks:
+  doctor: code --version
+
+  download:cli:
+    desc: Download official standalone VS Code CLI archive for BUILD and TARGET to OUTPUT
+    vars:
+      BUILD: '{{.BUILD | default "stable"}}'
+      TARGET: '{{if .TARGET}}{{.TARGET}}{{else if and (eq OS "darwin") (eq ARCH "arm64")}}cli-darwin-arm64{{else if and (eq OS "darwin") (eq ARCH "amd64")}}cli-darwin-x64{{else if and (eq OS "linux") (eq ARCH "amd64")}}cli-alpine-x64{{else if and (eq OS "linux") (eq ARCH "arm64")}}cli-alpine-arm64{{else if and (eq OS "windows") (eq ARCH "amd64")}}cli-win32-x64{{else if and (eq OS "windows") (eq ARCH "arm64")}}cli-win32-arm64{{else}}cli-{{OS}}-{{ARCH}}{{end}}'
+      EXT: '{{if hasPrefix "cli-alpine-" .TARGET}}tar.gz{{else}}zip{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "vscode-cli-%s-%s.%s" .BUILD .TARGET .EXT)}}'
+    requires:
+      vars:
+        - name: BUILD
+          enum: [stable, insider]
+        - name: TARGET
+          enum:
+            [
+              cli-alpine-x64,
+              cli-alpine-arm64,
+              cli-darwin-x64,
+              cli-darwin-arm64,
+              cli-win32-x64,
+              cli-win32-arm64,
+            ]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://code.visualstudio.com/sha/download?build={{.BUILD}}&os={{.TARGET}}
+
+  install:cli:
+    desc: Install extracted standalone VS Code CLI binary SOURCE into new PREFIX
+    vars:
+      BINARY_NAME: '{{.BINARY_NAME | default (.SOURCE | default "" | base)}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: '{{.BINARY_NAME}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install Visual Studio Code on macOS via Homebrew Cask (CHANNEL stable or insiders)
+    platforms: [darwin]
+    vars:
+      CHANNEL: '{{.CHANNEL | default "stable"}}'
+      CASK: '{{if eq .CHANNEL "insiders"}}visual-studio-code@insiders{{else}}visual-studio-code{{end}}'
+    requires:
+      vars:
+        - name: CHANNEL
+          enum: [stable, insiders]
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install --cask {{.FLAGS}} {{.CASK}}
+
+  test:version:
+    desc: Verify code --version reports a version string on PATH
+    cmds:
+      - out=$(code --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify code --help prints core VS Code CLI options or subcommands on PATH
+    cmds:
+      - out=$(code --help) && case "$out" in *--diff* | *tunnel*) ;; *) false ;; esac
+
+  test:
+    desc: Run VS Code CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  open:
+    desc: Open file or folder TARGET in Visual Studio Code
+    requires:
+      vars: [TARGET]
+    cmds:
+      - code {{if eq (.WAIT | default "") "true"}}--wait {{end}}{{if eq (.NEW_WINDOW | default "") "true"}}--new-window {{end}}{{if eq (.REUSE_WINDOW | default "") "true"}}--reuse-window {{end}}{{if .GOTO}}--goto "{{.GOTO}}" {{end}}{{.FLAGS}} "{{.TARGET}}"
+
+  diff:
+    desc: Compare LEFT and RIGHT files side by side in Visual Studio Code
+    requires:
+      vars: [LEFT, RIGHT]
+    preconditions:
+      - sh: test -f "{{.LEFT}}"
+        msg: Left diff file {{.LEFT}} not found
+      - sh: test -f "{{.RIGHT}}"
+        msg: Right diff file {{.RIGHT}} not found
+    cmds:
+      - code --diff {{if eq (.WAIT | default "") "true"}}--wait {{end}}{{.FLAGS}} "{{.LEFT}}" "{{.RIGHT}}"
+
+  extensions:list:
+    desc: List installed Visual Studio Code extensions
+    silent: true
+    cmds:
+      - code --list-extensions {{if eq (.SHOW_VERSIONS | default "") "true"}}--show-versions {{end}}{{.FLAGS}}
+
+  extensions:install:
+    desc: Install a Visual Studio Code EXTENSION (marketplace ID or .vsix path)
+    requires:
+      vars: [EXTENSION]
+    cmds:
+      - code --install-extension "{{.EXTENSION}}" {{if eq (.FORCE | default "") "true"}}--force {{end}}{{if eq (.PRE_RELEASE | default "") "true"}}--pre-release {{end}}{{.FLAGS}}
+
+  extensions:uninstall:
+    desc: Uninstall a Visual Studio Code EXTENSION by marketplace ID
+    prompt: Uninstall VS Code extension {{.EXTENSION}}?
+    requires:
+      vars: [EXTENSION]
+    cmds:
+      - code --uninstall-extension "{{.EXTENSION}}" {{.FLAGS}}
+
+  tunnel:
+    desc: Start a VS Code Remote Tunnel for headless remote access
+    cmds:
+      - code tunnel {{if .NAME}}--name "{{.NAME}}" {{end}}{{if eq (.ACCEPT_LICENSE | default "") "true"}}--accept-server-license-terms {{end}}{{.FLAGS}}
+
+  serve-web:
+    desc: Serve the Visual Studio Code Web UI locally
+    cmds:
+      - code serve-web {{if .HOST}}--host "{{.HOST}}" {{end}}{{if .PORT}}--port "{{.PORT}}" {{end}}{{if eq (.ACCEPT_LICENSE | default "") "true"}}--accept-server-license-terms {{end}}{{.FLAGS}}
+
+  status:
+    desc: Print Visual Studio Code process and workspace diagnostics
+    silent: true
+    cmds:
+      - code --status {{.FLAGS}}

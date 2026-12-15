@@ -1,0 +1,233 @@
+version: '3'
+
+tasks:
+  doctor: bedtools --version
+
+  download:
+    desc: Download arq5x/bedtools2 release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.31.1"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bedtools-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/arq5x/bedtools2/releases/download/v{{.VERSION}}/bedtools-{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install bedtools and legacy wrappers from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+      PYTHON: '{{.PYTHON | default "python"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v "{{.PYTHON}}"
+        msg: Python interpreter {{.PYTHON}} not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/src/bedtools.cpp"
+        msg: bedtools2 source (Makefile and src/bedtools.cpp) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" PYTHON="{{.PYTHON}}" {{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .HTSDIR}}HTSDIR="{{.HTSDIR}}" {{end}}{{.MAKE_FLAGS}} all
+      - make -C "{{.SOURCE}}" PYTHON="{{.PYTHON}}" {{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .HTSDIR}}HTSDIR="{{.HTSDIR}}" {{end}}prefix="{{.PREFIX}}" install
+
+  install:conda:
+    desc: Install Bioconda bedtools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bedtools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install bedtools via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bedtools
+
+  test:upstream:
+    desc: Run upstream bedtools2 regression test suite in built SOURCE directory
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/test/test.sh"
+        msg: bedtools2 test suite not found in {{.SOURCE}}
+      - sh: test -x "{{.SOURCE}}/bin/bedtools"
+        msg: Compiled bin/bedtools not found in {{.SOURCE}}; build first
+    cmds:
+      - make -C "{{.SOURCE}}" test
+
+  test:version:
+    desc: Verify bedtools --version succeeds
+    cmds:
+      - out=$(bedtools --version) && case "$out" in "bedtools v"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional BED sort, merge, intersect, and subtract smoke tests
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all bedtools version and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  intersect:
+    desc: Intersect intervals in A (defaults to stdin) with B
+    silent: true
+    vars:
+      A: '{{.A | default "stdin"}}'
+    requires:
+      vars: [B]
+    preconditions:
+      - sh: test "{{.A}}" = "stdin" || test "{{.A}}" = "-" || test -f "{{.A}}"
+        msg: Input A file {{.A}} not found
+      - sh: test -f "{{.B}}"
+        msg: Input B file {{.B}} not found
+    cmds:
+      - bedtools intersect -a "{{.A}}" -b "{{.B}}" {{.FLAGS}}
+
+  subtract:
+    desc: Subtract intervals in B from A (defaults to stdin)
+    silent: true
+    vars:
+      A: '{{.A | default "stdin"}}'
+    requires:
+      vars: [B]
+    preconditions:
+      - sh: test "{{.A}}" = "stdin" || test "{{.A}}" = "-" || test -f "{{.A}}"
+        msg: Input A file {{.A}} not found
+      - sh: test -f "{{.B}}"
+        msg: Input B file {{.B}} not found
+    cmds:
+      - bedtools subtract -a "{{.A}}" -b "{{.B}}" {{.FLAGS}}
+
+  merge:
+    desc: Merge overlapping or book-ended sorted intervals from INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "stdin"}}'
+    preconditions:
+      - sh: test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+    cmds:
+      - bedtools merge -i "{{.INPUT}}" {{.FLAGS}}
+
+  sort:
+    desc: Sort intervals from INPUT (defaults to stdin) with optional GENOME order
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "stdin"}}'
+    preconditions:
+      - sh: test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: '{{if .GENOME}}test -f "{{.GENOME}}"{{else}}true{{end}}'
+        msg: Genome file {{.GENOME | default ""}} not found
+    cmds:
+      - bedtools sort -i "{{.INPUT}}" {{if .GENOME}}-g "{{.GENOME}}" {{end}}{{.FLAGS}}
+
+  complement:
+    desc: Report genomic intervals in GENOME not covered by sorted INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "stdin"}}'
+    requires:
+      vars: [GENOME]
+    preconditions:
+      - sh: test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -f "{{.GENOME}}"
+        msg: Genome file {{.GENOME}} not found
+    cmds:
+      - bedtools complement -i "{{.INPUT}}" -g "{{.GENOME}}" {{.FLAGS}}
+
+  slop:
+    desc: Expand intervals in INPUT (defaults to stdin) bounded by GENOME sizes
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "stdin"}}'
+    requires:
+      vars: [GENOME]
+    preconditions:
+      - sh: test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -f "{{.GENOME}}"
+        msg: Genome file {{.GENOME}} not found
+    cmds:
+      - bedtools slop -i "{{.INPUT}}" -g "{{.GENOME}}" {{.FLAGS}}
+
+  coverage:
+    desc: Compute depth and breadth of coverage of B over A (defaults to stdin)
+    silent: true
+    vars:
+      A: '{{.A | default "stdin"}}'
+    requires:
+      vars: [B]
+    preconditions:
+      - sh: test "{{.A}}" = "stdin" || test "{{.A}}" = "-" || test -f "{{.A}}"
+        msg: Input A file {{.A}} not found
+      - sh: test -f "{{.B}}"
+        msg: Input B file {{.B}} not found
+    cmds:
+      - bedtools coverage -a "{{.A}}" -b "{{.B}}" {{.FLAGS}}
+
+  genomecov:
+    desc: Compute genome-wide coverage from IBAM or sorted INPUT plus GENOME
+    silent: true
+    preconditions:
+      - sh: '{{if .IBAM}}test "{{.IBAM}}" = "stdin" || test -f "{{.IBAM}}"{{else if .GENOME}}test -f "{{.GENOME}}"{{else}}false{{end}}'
+        msg: Set IBAM (BAM file or stdin) or GENOME (with optional INPUT, defaults to stdin)
+      - sh: '{{if .INPUT}}test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"{{else}}true{{end}}'
+        msg: Input file {{.INPUT | default ""}} not found
+    cmds:
+      - bedtools genomecov {{if .IBAM}}-ibam "{{.IBAM}}"{{else}}-i "{{.INPUT | default "stdin"}}" -g "{{.GENOME}}"{{end}} {{.FLAGS}}
+
+  getfasta:
+    desc: Extract FASTA sequences from FASTA for intervals in BED
+    silent: true
+    requires:
+      vars: [BED, FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: FASTA file {{.FASTA}} not found
+      - sh: test -f "{{.BED}}"
+        msg: BED file {{.BED}} not found
+    cmds:
+      - bedtools getfasta -fi "{{.FASTA}}" -bed "{{.BED}}" {{.FLAGS}}
+
+  closest:
+    desc: Find closest intervals in sorted B for each feature in sorted A (defaults to stdin)
+    silent: true
+    vars:
+      A: '{{.A | default "stdin"}}'
+    requires:
+      vars: [B]
+    preconditions:
+      - sh: test "{{.A}}" = "stdin" || test "{{.A}}" = "-" || test -f "{{.A}}"
+        msg: Input A file {{.A}} not found
+      - sh: test -f "{{.B}}"
+        msg: Input B file {{.B}} not found
+    cmds:
+      - bedtools closest -a "{{.A}}" -b "{{.B}}" {{.FLAGS}}
+
+  summary:
+    desc: Summarize interval counts, lengths, and genome coverage for INPUT and GENOME
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "stdin"}}'
+    requires:
+      vars: [GENOME]
+    preconditions:
+      - sh: test "{{.INPUT}}" = "stdin" || test "{{.INPUT}}" = "-" || test -f "{{.INPUT}}"
+        msg: Input file {{.INPUT}} not found
+      - sh: test -f "{{.GENOME}}"
+        msg: Genome file {{.GENOME}} not found
+    cmds:
+      - bedtools summary -i "{{.INPUT}}" -g "{{.GENOME}}" {{.FLAGS}}

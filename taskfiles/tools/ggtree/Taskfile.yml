@@ -1,0 +1,75 @@
+version: '3'
+
+tasks:
+  doctor: Rscript -e 'stopifnot(requireNamespace("ggtree", quietly = TRUE)); cat(as.character(packageVersion("ggtree")), "\n")'
+
+  install:bioc:
+    desc: Install ggtree from Bioconductor into an isolated R library at new PREFIX (optional BIOC_VERSION, EXTRAS)
+    vars:
+      CRAN_MIRROR: '{{.CRAN_MIRROR | default "https://cloud.r-project.org"}}'
+      EXTRAS: '{{.EXTRAS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - name: EXTRAS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - BIOC_VERSION="{{.BIOC_VERSION}}" CRAN_MIRROR="{{.CRAN_MIRROR}}" EXTRAS="{{.EXTRAS}}" "{{.TASKFILE_DIR}}/install-bioc.sh" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda bioconductor-ggtree into an existing conda ENV or PREFIX (optional VERSION, EXTRAS)
+    vars:
+      EXTRAS: '{{.EXTRAS | default "false"}}'
+    requires:
+      vars:
+        - name: EXTRAS
+          enum: ['true', 'false']
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bioconda::bioconductor-ggtree{{if .VERSION}}={{.VERSION}}{{end}}"{{if eq .EXTRAS "true"}} bioconda::bioconductor-ggtreeextra{{end}}'
+          PREFIX: '{{.PREFIX}}'
+
+  jupyter:install-spec:
+    desc: Register an R Jupyter kernelspec via IRkernel (opt-in; requires IRkernel and jupyter on PATH)
+    vars:
+      NAME: '{{.NAME | default "ir_ggtree"}}'
+      DISPLAY_NAME: '{{.DISPLAY_NAME | default "R (ggtree)"}}'
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+      - sh: command -v jupyter
+        msg: jupyter not found (required by IRkernel::installspec)
+    cmds:
+      - KERNEL_NAME="{{.NAME}}" KERNEL_DISPLAY_NAME="{{.DISPLAY_NAME}}" Rscript -e 'stopifnot(requireNamespace("IRkernel", quietly = TRUE)); IRkernel::installspec(name = Sys.getenv("KERNEL_NAME"), displayname = Sys.getenv("KERNEL_DISPLAY_NAME"), user = TRUE)'
+
+  test:version:
+    desc: Verify ggtree loads via Rscript on PATH and reports a version
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - out=$(Rscript -e 'stopifnot(requireNamespace("ggtree", quietly = TRUE)); cat(as.character(packageVersion("ggtree")), "\n")') && case "$out" in [0-9]*.[0-9]*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional ggtree Newick parsing and PDF rendering smoke test via Rscript on PATH
+    preconditions:
+      - sh: command -v Rscript
+        msg: Rscript not found
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all ggtree verification tests
+    cmds:
+      - task: test:version
+      - task: test:smoke

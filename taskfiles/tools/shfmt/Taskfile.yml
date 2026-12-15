@@ -1,0 +1,98 @@
+version: '3'
+
+tasks:
+  doctor: shfmt --version
+
+  download:
+    desc: Download mvdan/sh prebuilt shfmt binary for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.15.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "shfmt_v%s_%s" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/mvdan/sh/releases/download/v{{.VERSION}}/shfmt_v{{.VERSION}}_{{.TARGET}}
+
+  install:prebuilt:
+    desc: Install downloaded prebuilt shfmt binary SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: shfmt
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install shfmt via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} shfmt
+
+  install:go:
+    desc: Install shfmt via go install from mvdan.cc/sh/v3/cmd/shfmt (optional VERSION)
+    preconditions:
+      - sh: command -v go
+        msg: go toolchain not found
+    cmds:
+      - go install {{.FLAGS}} mvdan.cc/sh/v3/cmd/shfmt@{{if .VERSION}}v{{.VERSION}}{{else}}latest{{end}}
+
+  test:version:
+    desc: Verify shfmt --version reports a version string on PATH
+    cmds:
+      - out=$(shfmt --version) && case "$out" in v[0-9]*|[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify shfmt --help prints core formatting flags on PATH
+    cmds:
+      - out=$(shfmt --help 2>&1) && case "$out" in *--indent*) ;; *) false ;; esac && case "$out" in *--case-indent*) ;; *) false ;; esac && case "$out" in *--language-dialect*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline shfmt format and diff-check smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all shfmt version, help, and formatting smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  format:
+    desc: Format shell or Bats FILES with shfmt
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shfmt -w -i {{.INDENT | default (.SHFMT_INDENT | default "2")}} -ci {{if .DIALECT}}-ln "{{.DIALECT}}" {{end}}{{if eq (.SIMPLIFY | default "") "true"}}-s {{end}}{{.FLAGS}} {{.FILES}}
+
+  lint:
+    desc: Check shell or Bats formatting of FILES with shfmt
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shfmt -d -i {{.INDENT | default (.SHFMT_INDENT | default "2")}} -ci {{if .DIALECT}}-ln "{{.DIALECT}}" {{end}}{{if eq (.SIMPLIFY | default "") "true"}}-s {{end}}{{.FLAGS}} {{.FILES}}
+
+  list:
+    desc: List shell or Bats FILES whose formatting differs from shfmt
+    silent: true
+    shopt: [globstar]
+    requires:
+      vars: [FILES]
+    cmds:
+      - shfmt -l -i {{.INDENT | default (.SHFMT_INDENT | default "2")}} -ci {{if .DIALECT}}-ln "{{.DIALECT}}" {{end}}{{if eq (.SIMPLIFY | default "") "true"}}-s {{end}}{{.FLAGS}} {{.FILES}}
+
+  find:
+    desc: Recursively discover shell scripts under PATHS using shfmt -f
+    silent: true
+    vars:
+      PATHS: '{{.PATHS | default "."}}'
+    cmds:
+      - shfmt -f {{.FLAGS}} {{.PATHS}}

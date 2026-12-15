@@ -1,0 +1,111 @@
+version: '3'
+
+tasks:
+  doctor: flash --version
+
+  download:
+    desc: Download FLASH source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.11"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FLASH-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ccb.jhu.edu/software/FLASH/FLASH-{{.VERSION}}.tar.gz
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 FLASH tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.11"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FLASH-%s-Linux-x86_64.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://ccb.jhu.edu/software/FLASH/FLASH-{{.VERSION}}-Linux-x86_64.tar.gz
+
+  install:build:
+    desc: Compile and install FLASH from extracted SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/flash.c"
+        msg: FLASH source (Makefile and flash.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{.MAKE_FLAGS}}
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/flash" "{{.PREFIX}}/bin/flash"
+
+  install:prebuilt:
+    desc: Install prebuilt FLASH binary from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -x "{{.SOURCE}}/flash"
+        msg: Prebuilt flash executable not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: flash
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/flash'
+
+  install:conda:
+    desc: Install Bioconda flash into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"flash{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install FLASH via Homebrew (brewsci/bio)
+    cmds:
+      - brew install {{.FLAGS}} brewsci/bio/flash
+
+  test:version:
+    desc: Verify flash --version prints a FLASH version header
+    cmds:
+      - out=$(flash --version) && case "$out" in "FLASH v"*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify flash --help prints usage information
+    cmds:
+      - out=$(flash --help) && case "$out" in *--min-overlap*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional FLASH paired-end read merging smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all FLASH version, help, and functional smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  merge:
+    desc: Merge overlapping paired-end FASTQ reads R1 and R2 with FLASH
+    requires:
+      vars: [R1, R2]
+    preconditions:
+      - sh: test -f "{{.R1}}"
+        msg: Forward reads file {{.R1}} not found
+      - sh: test -f "{{.R2}}"
+        msg: Reverse reads file {{.R2}} not found
+      - sh: '{{if .OUT_DIR}}test -d "{{.OUT_DIR | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUT_DIR | default "" | clean | dir}} first
+    cmds:
+      - flash {{if .MIN_OVERLAP}}-m "{{.MIN_OVERLAP}}" {{end}}{{if .MAX_OVERLAP}}-M "{{.MAX_OVERLAP}}" {{end}}{{if .MAX_MISMATCH}}-x "{{.MAX_MISMATCH}}" {{end}}{{if .THREADS}}-t "{{.THREADS}}" {{end}}{{if .OUT_DIR}}-d "{{.OUT_DIR}}" {{end}}{{if .PREFIX}}-o "{{.PREFIX}}" {{end}}{{if eq .COMPRESS "true"}}-z {{end}}{{.FLAGS}} "{{.R1}}" "{{.R2}}"

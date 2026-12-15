@@ -1,0 +1,86 @@
+version: '3'
+
+tasks:
+  doctor: command -v FASTA2AGP
+
+  download:
+    desc: Download FASTA2AGP source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "FASTA2AGP-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          FLAGS: -G --data-urlencode "sha={{.VERSION}}"
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://gitlab.pasteur.fr/api/v4/projects/GIPhy%2FFASTA2AGP/repository/archive.tar.gz
+
+  install:build:
+    desc: Compile FASTA2AGP JAR and POSIX wrapper from SOURCE into new PREFIX (requires JDK >= 6)
+    vars:
+      JAR: '{{.JAR | default "jar"}}'
+      JAVAC: '{{.JAVAC | default "javac"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.JAR}}"
+        msg: Java archive tool {{.JAR}} not found
+      - sh: test -f "{{.SOURCE}}/src/FASTA2AGP.java"
+        msg: FASTA2AGP source (src/FASTA2AGP.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" JAR="{{.JAR}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" "{{.TASKFILE_DIR}}/../install-jar.sh" FASTA2AGP "{{.SOURCE}}" "{{.PREFIX}}" src/FASTA2AGP.java
+
+  install:native:
+    desc: Compile GraalVM native FASTA2AGP binary from SOURCE into new PREFIX
+    vars:
+      JAVAC: '{{.JAVAC | default "javac"}}'
+      NATIVE_IMAGE: '{{.NATIVE_IMAGE | default "native-image"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v "{{.JAVAC}}"
+        msg: Java compiler {{.JAVAC}} not found
+      - sh: command -v "{{.NATIVE_IMAGE}}"
+        msg: GraalVM native-image {{.NATIVE_IMAGE}} not found
+      - sh: test -f "{{.SOURCE}}/src/FASTA2AGP.java"
+        msg: FASTA2AGP source (src/FASTA2AGP.java) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - JAVAC="{{.JAVAC}}" NATIVE_IMAGE="{{.NATIVE_IMAGE}}" JAVAC_FLAGS="{{.JAVAC_FLAGS}}" FLAGS="{{.FLAGS}}" "{{.TASKFILE_DIR}}/../install-native.sh" FASTA2AGP "{{.SOURCE}}" "{{.PREFIX}}" src/FASTA2AGP.java
+
+  test:help:
+    desc: Verify FASTA2AGP usage output on PATH
+    cmds:
+      - out=$(FASTA2AGP) && case "$out" in *FASTA2AGP*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional scaffold-to-AGP smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all FASTA2AGP verification tests
+    cmds:
+      - task: test:help
+      - task: test:smoke
+
+  convert:
+    desc: Split scaffold FASTA INPUT into contig FASTA (OUTPUT) and AGP file (AGP)
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input scaffold FASTA {{.INPUT}} not found
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .AGP}}test -d "{{.AGP | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create AGP output directory {{.AGP | default "" | clean | dir}} first
+    cmds:
+      - FASTA2AGP -i "{{.INPUT}}" {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .AGP}}-a "{{.AGP}}" {{end}}{{if .MIN_GAP}}-n "{{.MIN_GAP}}" {{end}}{{if .MIN_CONTIG}}-c "{{.MIN_CONTIG}}" {{end}}{{.FLAGS}}

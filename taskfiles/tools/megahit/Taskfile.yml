@@ -1,0 +1,112 @@
+version: '3'
+
+tasks:
+  doctor: megahit --version
+
+  download:prebuilt:
+    desc: Download prebuilt Linux x86_64 static MEGAHIT release tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.9"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "MEGAHIT-%s-Linux-x86_64-static.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/voutcn/megahit/releases/download/v{{.VERSION}}/MEGAHIT-{{.VERSION}}-Linux-x86_64-static.tar.gz
+
+  download:source:
+    desc: Download voutcn/megahit source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.2.9"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "megahit-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/voutcn/megahit/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted prebuilt MEGAHIT executables from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: test -f "{{.SOURCE}}/bin/megahit" || test -f "{{.SOURCE}}/megahit"
+        msg: Prebuilt megahit executable not found in {{.SOURCE}}/bin or {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '"{{.TASKFILE_DIR}}/install-prebuilt.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:build:
+    desc: Compile and install MEGAHIT from extracted SOURCE into new PREFIX via CMake
+    vars:
+      BUILD_TYPE: '{{.BUILD_TYPE | default "Release"}}'
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cmake
+        msg: cmake not found
+      - sh: test -f "{{.SOURCE}}/CMakeLists.txt"
+        msg: MEGAHIT source (CMakeLists.txt) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - BUILD_TYPE="{{.BUILD_TYPE}}" {{if .CC}}CC={{.CC | shellQuote}} {{end}}{{if .CXX}}CXX={{.CXX | shellQuote}} {{end}}{{if .CFLAGS}}CFLAGS={{.CFLAGS | shellQuote}} {{end}}{{if .CXXFLAGS}}CXXFLAGS={{.CXXFLAGS | shellQuote}} {{end}}{{if .LDFLAGS}}LDFLAGS={{.LDFLAGS | shellQuote}} {{end}}{{if .CMAKE_FLAGS}}CMAKE_FLAGS={{.CMAKE_FLAGS | shellQuote}} {{end}}JOBS="{{.JOBS}}" "{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"
+
+  install:conda:
+    desc: Install Bioconda megahit into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"megahit{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify megahit --version prints a MEGAHIT version header on PATH
+    cmds:
+      - out=$(megahit --version) && case "$out" in "MEGAHIT v"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify megahit --help prints core assembly options on PATH
+    cmds:
+      - out=$(megahit --help) && case "$out" in *--out-dir*) ;; *) false ;; esac && case "$out" in *--presets*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run MEGAHIT built-in --test toy assembly smoke test in a temporary directory
+    cmds:
+      - THREADS="{{.THREADS | default "1"}}" "{{.TASKFILE_DIR}}/test-smoke.sh"
+
+  test:
+    desc: Run all MEGAHIT version, help, and built-in assembly smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  assemble:
+    desc: Assemble paired-end (R1/R2), interleaved (INTERLEAVED), or single-end (SE) reads into new OUTPUT directory
+    vars:
+      CONTINUE: '{{.CONTINUE | default "false"}}'
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars:
+        - OUTPUT
+        - name: CONTINUE
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if eq .CONTINUE "true"}}test -d "{{.OUTPUT}}"{{else}}test ! -e "{{.OUTPUT}}" && test ! -L "{{.OUTPUT}}"{{end}}'
+        msg: '{{if eq .CONTINUE "true"}}Existing OUTPUT directory {{.OUTPUT}} not found for --continue{{else}}OUTPUT directory {{.OUTPUT}} already exists (remove it or set CONTINUE=true){{end}}'
+      - sh: '{{if or (and .R1 (not .R2)) (and .R2 (not .R1))}}false{{else}}true{{end}}'
+        msg: Set both R1 and R2 for paired-end assembly
+      - sh: '{{if or (eq .CONTINUE "true") (and .R1 .R2) .INTERLEAVED .SE}}true{{else}}false{{end}}'
+        msg: Provide read inputs via R1+R2, INTERLEAVED, or SE (or set CONTINUE=true)
+    cmds:
+      - megahit {{if eq .CONTINUE "true"}}--continue {{end}}{{if .R1}}-1 "{{.R1}}" -2 "{{.R2}}" {{end}}{{if .INTERLEAVED}}--12 "{{.INTERLEAVED}}" {{end}}{{if .SE}}-r "{{.SE}}" {{end}}-t "{{.THREADS}}" {{if .MEMORY}}-m "{{.MEMORY}}" {{end}}{{if .PRESETS}}--presets "{{.PRESETS}}" {{end}}{{if .MIN_CONTIG_LEN}}--min-contig-len "{{.MIN_CONTIG_LEN}}" {{end}}{{if .K_LIST}}--k-list "{{.K_LIST}}" {{end}}{{if .OUT_PREFIX}}--out-prefix "{{.OUT_PREFIX}}" {{end}}-o "{{.OUTPUT}}" {{.FLAGS}}

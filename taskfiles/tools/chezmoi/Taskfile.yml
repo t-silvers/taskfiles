@@ -1,0 +1,126 @@
+version: '3'
+
+tasks:
+  doctor: chezmoi doctor --no-network
+
+  add:
+    desc: Add TARGETS to the chezmoi source state
+    requires:
+      vars: [TARGETS]
+    cmds:
+      - chezmoi add {{.FLAGS}} -- {{.TARGETS}}
+
+  init:
+    desc: Initialize chezmoi source state (optionally cloning REPO)
+    interactive: true
+    cmds:
+      - chezmoi init {{if .REPO}}"{{.REPO}}" {{end}}{{.FLAGS}}
+
+  diff:
+    desc: Preview diff between target state and destination
+    silent: true
+    interactive: true
+    cmds:
+      - chezmoi diff {{.FLAGS}}
+
+  status:
+    desc: Print quick summary of chezmoi target state changes
+    silent: true
+    cmds:
+      - chezmoi status {{.FLAGS}}
+
+  apply:
+    desc: Update destination to match target state
+    interactive: true
+    cmds:
+      - chezmoi apply {{.FLAGS}}
+
+  apply:init:
+    desc: Regenerate config and apply target state to destination
+    interactive: true
+    cmds:
+      - task: apply
+        vars:
+          FLAGS: --init {{.FLAGS}}
+
+  apply:dry-run:
+    aliases: [dry-run]
+    desc: Dry-run apply without modifying destination
+    cmds:
+      - task: apply
+        vars:
+          FLAGS: --dry-run --verbose --force {{.FLAGS}}
+
+  update:
+    desc: Pull and apply remote updates into destination
+    interactive: true
+    deps: [git:clean]
+    cmds:
+      - chezmoi update --init {{.FLAGS}}
+
+  update:interactive:
+    aliases: [update-i]
+    desc: Pull remote updates, preview diff, and prompt before applying
+    interactive: true
+    prompt: Apply changes from remote?
+    deps: [update:preview]
+    cmds:
+      - task: apply:init
+
+  update:preview:
+    internal: true
+    deps: [git:pull]
+    cmds:
+      - task: diff
+
+  git:*:
+    desc: Run a chezmoi-wrapped git subcommand in the chezmoi source directory
+    cmds:
+      - chezmoi git -- {{index .MATCH 0}} {{.FLAGS}}
+
+  git:clean:
+    internal: true
+    preconditions:
+      - sh: chezmoi git -- rev-parse --is-inside-work-tree
+        msg: Chezmoi working tree is missing or not a git repository
+      - sh: test -z "$(chezmoi git -- status --porcelain)"
+        msg: Chezmoi working tree has uncommitted changes; reconcile or reset it first
+
+  git:pull:
+    desc: Run chezmoi git pull --ff-only in the chezmoi source directory
+    deps: [git:clean]
+    cmds:
+      - chezmoi git -- pull --ff-only {{.FLAGS}}
+
+  template:execute:
+    aliases: [execute-template, render]
+    desc: Execute a chezmoi template file to stdout
+    silent: true
+    vars:
+      CLI_FILE: '{{if .CLI_ARGS_LIST}}{{index .CLI_ARGS_LIST 0}}{{end}}'
+      FILE: '{{.FILE | default .CLI_FILE}}'
+    preconditions:
+      - sh: test -n "{{.FILE}}" && test -f "{{.FILE}}"
+        msg: Template {{.FILE}} not found (pass FILE=<path> or -- <path>)
+    cmds:
+      - chezmoi execute-template {{.FLAGS}} --file -- "{{.FILE}}"
+
+  generate:installer:
+    desc: Generate a chezmoi install-init-shell.sh script for GITHUB_USERNAME
+    silent: true
+    requires:
+      vars: [GITHUB_USERNAME]
+    cmds:
+      - chezmoi generate install-init-shell.sh "{{.GITHUB_USERNAME}}"
+
+  '*':
+    desc: Run a read-only chezmoi inspection subcommand
+    silent: true
+    vars:
+      CMD: '{{index .MATCH 0}}'
+    requires:
+      vars:
+        - name: CMD
+          enum: [managed, unmanaged, verify, source-path, data]
+    cmds:
+      - chezmoi {{.CMD}} {{.FLAGS}}

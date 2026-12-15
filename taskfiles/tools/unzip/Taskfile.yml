@@ -1,0 +1,114 @@
+version: '3'
+
+tasks:
+  doctor: unzip -v
+
+  install:homebrew:
+    desc: Install Info-ZIP unzip via Homebrew (keg-only on macOS; includes Debian/Ubuntu security patches)
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install unzip
+    cmds:
+      - brew install {{.FLAGS}} unzip
+
+  install:conda:
+    desc: Install conda-forge Info-ZIP unzip into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"unzip{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify unzip -v prints an Info-ZIP UnZip version banner on PATH
+    cmds:
+      - out=$(unzip -v) && case "$out" in *"UnZip "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify unzip -h lists core list, integrity-test, and extract flags on PATH
+    cmds:
+      - out=$(unzip -h) && case "$out" in *-l*) ;; *) false ;; esac && case "$out" in *-t*) ;; *) false ;; esac && case "$out" in *-d*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline ZIP integrity-test, list, stdout-cat, and extract smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run unzip version, help, and offline archive smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  info:
+    desc: Print Info-ZIP unzip compile-time capabilities and environment options
+    silent: true
+    cmds:
+      - unzip -v
+
+  list:
+    desc: List members of ZIP archive FILE (FORMAT short|verbose|names, optional QUIET, PATTERN, FLAGS)
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "short"}}'
+      QUIET: '{{.QUIET | default "false"}}'
+    requires:
+      vars:
+        - FILE
+        - name: FORMAT
+          enum: [short, verbose, names]
+        - name: QUIET
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: ZIP archive {{.FILE}} not found
+    cmds:
+      - unzip {{if eq .FORMAT "names"}}-Z -1{{else if eq .FORMAT "verbose"}}{{if eq .QUIET "true"}}-qv{{else}}-v{{end}}{{else}}{{if eq .QUIET "true"}}-ql{{else}}-l{{end}}{{end}} {{.FLAGS}} "{{.FILE}}"{{if .PATTERN}} {{.PATTERN}}{{end}}
+
+  check:
+    desc: Verify integrity of ZIP archive FILE without extracting
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: ZIP archive {{.FILE}} not found
+    cmds:
+      - unzip -tq {{.FLAGS}} "{{.FILE}}"
+
+  extract:
+    desc: Extract ZIP archive FILE into optional existing DIR (OVERWRITE never|always|freshen|update, optional JUNK_PATHS, QUIET, PATTERN, EXCLUDE)
+    vars:
+      JUNK_PATHS: '{{.JUNK_PATHS | default "false"}}'
+      OVERWRITE: '{{.OVERWRITE | default "never"}}'
+      QUIET: '{{.QUIET | default "false"}}'
+    requires:
+      vars:
+        - FILE
+        - name: JUNK_PATHS
+          enum: ['true', 'false']
+        - name: OVERWRITE
+          enum: [never, always, freshen, update]
+        - name: QUIET
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: ZIP archive {{.FILE}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Create destination directory {{.DIR | default ""}} first
+    cmds:
+      - unzip {{if eq .OVERWRITE "always"}}-o{{else if eq .OVERWRITE "freshen"}}-fo{{else if eq .OVERWRITE "update"}}-uo{{else}}-n{{end}} {{if eq .JUNK_PATHS "true"}}-j {{end}}{{if eq .QUIET "true"}}-q {{end}}{{.FLAGS}} "{{.FILE}}"{{if .PATTERN}} {{.PATTERN}}{{end}}{{if .EXCLUDE}} -x {{.EXCLUDE}}{{end}}{{if .DIR}} -d "{{.DIR}}"{{end}}
+
+  cat:
+    desc: Write raw bytes of member ENTRY from ZIP archive FILE to stdout without extracting
+    silent: true
+    requires:
+      vars: [ENTRY, FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: ZIP archive {{.FILE}} not found
+    cmds:
+      - unzip -p {{.FLAGS}} "{{.FILE}}" "{{.ENTRY}}"

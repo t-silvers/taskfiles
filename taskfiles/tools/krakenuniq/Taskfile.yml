@@ -1,0 +1,117 @@
+version: '3'
+
+tasks:
+  doctor: krakenuniq --version && krakenuniq-build --version && krakenuniq-report --version
+
+  download:
+    desc: Download fbreitwieser/krakenuniq GitHub release source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.0.4"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "krakenuniq-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/fbreitwieser/krakenuniq/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Compile and install KrakenUniq binaries and scripts from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: command -v perl
+        msg: perl not found
+      - sh: test -f "{{.SOURCE}}/src/Makefile" && test -f "{{.SOURCE}}/VERSION" && test -d "{{.SOURCE}}/scripts"
+        msg: KrakenUniq source (src/Makefile, VERSION, and scripts/) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}/src" -j "{{.JOBS}}" {{if .CXX}}CXX="{{.CXX}}" {{end}}{{if .CPPFLAGS}}CPPFLAGS="{{.CPPFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{.MAKE_FLAGS}} all
+      - '"{{.TASKFILE_DIR}}/install-files.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:conda:
+    desc: Install Bioconda krakenuniq into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"krakenuniq{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify krakenuniq, krakenuniq-build, and krakenuniq-report report version strings on PATH
+    cmds:
+      - out=$(krakenuniq --version) && case "$out" in "KrakenUniq version "*) ;; *) false ;; esac
+      - out=$(krakenuniq-build --version) && case "$out" in "KrakenUniq version "*) ;; *) false ;; esac
+      - out=$(krakenuniq-report --version) && case "$out" in "KrakenUniq version "*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify krakenuniq, krakenuniq-build, and krakenuniq-report CLI help output on PATH
+    cmds:
+      - out=$(krakenuniq --help 2>&1) && case "$out" in *--report-file*--db* | *--db*--report-file*) ;; *) false ;; esac
+      - out=$(krakenuniq-build --help 2>&1) && case "$out" in *--build*--db*) ;; *) false ;; esac
+      - out=$(krakenuniq-report --help 2>&1) && case "$out" in *--db*--show-zeros*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline functional krakenuniq-report and krakenuniq-mpa-report smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all KrakenUniq verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  classify:
+    desc: Classify single-end (R1) or paired-end (R1, R2) reads against KrakenUniq DB into REPORT
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB, R1, REPORT]
+    preconditions:
+      - sh: test -f "{{.DB}}/database.kdb" && test -f "{{.DB}}/taxDB"
+        msg: KrakenUniq database files (database.kdb, taxDB) not found in {{.DB}}
+      - sh: test -f "{{.R1}}"
+        msg: Input reads file {{.R1}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate reads file {{.R2 | default ""}} not found
+      - sh: test -d "{{.REPORT | clean | dir}}"
+        msg: Create report output directory {{.REPORT | clean | dir}} first
+      - sh: '{{if and .OUTPUT (ne .OUTPUT "off")}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.OUTPUT | default "" | clean | dir}} first
+    cmds:
+      - krakenuniq --db "{{.DB}}" --threads "{{.THREADS}}" --report-file "{{.REPORT}}" {{if .OUTPUT}}--output "{{.OUTPUT}}" {{end}}{{if .HLL_PRECISION}}--hll-precision "{{.HLL_PRECISION}}" {{end}}{{if eq (.EXACT | default "") "true"}}--exact {{end}}{{if eq (.PRELOAD | default "") "true"}}--preload {{end}}{{if .PRELOAD_SIZE}}--preload-size "{{.PRELOAD_SIZE}}" {{end}}{{if eq (.ONLY_CLASSIFIED | default "") "true"}}--only-classified-output {{end}}{{if eq (.CHECK_NAMES | default "") "true"}}--check-names {{end}}{{if .R2}}--paired {{end}}{{.FLAGS}} "{{.R1}}" {{if .R2}}"{{.R2}}"{{end}}
+
+  report:
+    desc: Generate a Kraken-style taxonomic summary report from raw KrakenUniq output INPUT using DB on stdout
+    silent: true
+    requires:
+      vars: [DB, INPUT]
+    preconditions:
+      - sh: test -f "{{.DB}}/taxDB"
+        msg: KrakenUniq taxonomy table {{.DB}}/taxDB not found
+      - sh: test -f "{{.INPUT}}"
+        msg: KrakenUniq classification file {{.INPUT}} not found
+    cmds:
+      - krakenuniq-report --db "{{.DB}}" {{if eq (.SHOW_ZEROS | default "") "true"}}--show-zeros {{end}}{{if eq (.TAXON_COUNTS | default "") "true"}}--taxon-counts {{end}}{{if eq (.TAXON_LIST | default "") "true"}}--taxon-list {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  db:build:
+    desc: Build a KrakenUniq database in DB from taxonomy and library files (requires Jellyfish v1)
+    vars:
+      THREADS: '{{.THREADS | default "1"}}'
+    requires:
+      vars: [DB]
+    preconditions:
+      - sh: test -d "{{.DB}}/taxonomy" && test -d "{{.DB}}/library"
+        msg: KrakenUniq DB {{.DB}} missing taxonomy/ or library/
+    cmds:
+      - krakenuniq-build --build --db "{{.DB}}" --threads "{{.THREADS}}" {{if .KMER_LEN}}--kmer-len "{{.KMER_LEN}}" {{end}}{{if .MINIMIZER_LEN}}--minimizer-len "{{.MINIMIZER_LEN}}" {{end}}{{if .JELLYFISH_BIN}}--jellyfish-bin "{{.JELLYFISH_BIN}}" {{end}}{{if .HASH_SIZE}}--jellyfish-hash-size "{{.HASH_SIZE}}" {{end}}{{if .MAX_DB_SIZE}}--max-db-size "{{.MAX_DB_SIZE}}" {{end}}{{if eq (.WORK_ON_DISK | default "") "true"}}--work-on-disk {{end}}{{.FLAGS}}

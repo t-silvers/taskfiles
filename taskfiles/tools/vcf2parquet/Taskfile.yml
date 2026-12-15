@@ -1,0 +1,125 @@
+version: '3'
+
+tasks:
+  doctor: vcf2parquet --version
+
+  download:
+    desc: Download natir/vcf2parquet source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.5.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "vcf2parquet-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/natir/vcf2parquet/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install release vcf2parquet CLI from extracted Rust SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain, MSRV 1.74) not found
+      - sh: command -v cc || command -v gcc || command -v clang
+        msg: C compiler (cc, gcc, or clang) not found
+      - sh: test -f "{{.SOURCE}}/Cargo.toml"
+        msg: vcf2parquet Cargo.toml not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - '{{if .CARGO_FLAGS}}CARGO_FLAGS={{.CARGO_FLAGS | shellQuote}} {{end}}"{{.TASKFILE_DIR}}/install-build.sh" "{{.SOURCE}}" "{{.PREFIX}}"'
+
+  install:cargo:
+    desc: Install vcf2parquet CLI from GitHub via cargo (optional VERSION default 0.5.0, REV, FEATURES default bin, PREFIX)
+    vars:
+      FEATURES: '{{.FEATURES | default "bin"}}'
+      VERSION: '{{.VERSION | default "0.5.0"}}'
+    preconditions:
+      - sh: command -v cargo
+        msg: cargo (Rust toolchain, MSRV 1.74) not found
+      - sh: '{{if .PREFIX}}test -z "${DESTDIR:-}"{{else}}true{{end}}'
+        msg: Unset DESTDIR before installing vcf2parquet into {{.PREFIX | default ""}}
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}" && test ! -e "{{.PREFIX | default "" | clean}}" && test ! -L "{{.PREFIX | default "" | clean}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first and ensure {{.PREFIX | default ""}} does not exist
+    cmds:
+      - cargo install --git https://github.com/natir/vcf2parquet {{if .REV}}--rev "{{.REV}}" {{else}}--tag "v{{.VERSION}}" {{end}}{{if ne .FEATURES "none"}}--features "{{.FEATURES}}" {{end}}{{if .PREFIX}}--root "{{.PREFIX}}" {{end}}{{.FLAGS}}
+
+  install:conda:
+    desc: Install Bioconda vcf2parquet (with conda-forge bzip2) into an existing conda ENV or PREFIX (optional VERSION)
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: conda-forge::bzip2 "bioconda::vcf2parquet{{if .VERSION}}={{.VERSION}}{{end}}"
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify vcf2parquet --version prints a version banner on PATH
+    cmds:
+      - out=$(vcf2parquet --version) && case "$out" in "vcf2parquet "[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify vcf2parquet --help lists convert and split subcommands on PATH
+    cmds:
+      - out=$(vcf2parquet --help) && case "$out" in *convert*) ;; *) false ;; esac && case "$out" in *split*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline synthetic VCFv4.2 convert and split Parquet smoke tests on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run vcf2parquet version, help, and offline Parquet conversion smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  convert:
+    desc: Convert VCF INPUT (.vcf, .gz, .bz2, .xz) into a single Parquet file OUTPUT
+    vars:
+      COMPRESSION: '{{.COMPRESSION | default "snappy"}}'
+      INFO_OPTIONAL: '{{.INFO_OPTIONAL | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT
+        - name: COMPRESSION
+          enum: [uncompressed, snappy, gzip, lzo, brotli, lz4, zstd]
+        - name: INFO_OPTIONAL
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input VCF {{.INPUT}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+    cmds:
+      - vcf2parquet -i "{{.INPUT}}" -c "{{.COMPRESSION}}" {{if .BATCH_SIZE}}-b "{{.BATCH_SIZE}}" {{end}}{{if .READ_BUFFER}}-r "{{.READ_BUFFER}}" {{end}}{{if eq .INFO_OPTIONAL "true"}}-I {{end}}{{.FLAGS}} convert -o "{{.OUTPUT}}"
+
+  split:
+    desc: Split VCF INPUT into multiple Parquet files matching OUTPUT_FORMAT (must contain {} placeholder)
+    vars:
+      BATCH_SIZE: '{{.BATCH_SIZE | default "100000"}}'
+      COMPRESSION: '{{.COMPRESSION | default "snappy"}}'
+      INFO_OPTIONAL: '{{.INFO_OPTIONAL | default "false"}}'
+    requires:
+      vars:
+        - INPUT
+        - OUTPUT_FORMAT
+        - name: COMPRESSION
+          enum: [uncompressed, snappy, gzip, lzo, brotli, lz4, zstd]
+        - name: INFO_OPTIONAL
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input VCF {{.INPUT}} not found
+      - sh: case "{{.OUTPUT_FORMAT}}" in *'{}'*) true ;; *) false ;; esac
+        msg: OUTPUT_FORMAT must contain a {} partition placeholder (e.g. out/part_{}.parquet)
+      - sh: test -d "{{.OUTPUT_FORMAT | clean | dir}}"
+        msg: Create OUTPUT_FORMAT parent directory {{.OUTPUT_FORMAT | clean | dir}} first
+    cmds:
+      - vcf2parquet -i "{{.INPUT}}" -b "{{.BATCH_SIZE}}" -c "{{.COMPRESSION}}" {{if .READ_BUFFER}}-r "{{.READ_BUFFER}}" {{end}}{{if eq .INFO_OPTIONAL "true"}}-I {{end}}{{.FLAGS}} split -f "{{.OUTPUT_FORMAT}}"

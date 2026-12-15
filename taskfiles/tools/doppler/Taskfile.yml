@@ -1,0 +1,128 @@
+version: '3'
+
+tasks:
+  doctor: doppler --version
+
+  download:
+    desc: Download DopplerHQ/cli prebuilt release tarball for VERSION, PLATFORM, and ARCH to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.77.1"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}macOS{{else}}{{OS}}{{end}}'
+      ARCH: '{{.ARCH | default ARCH}}'
+      OUTPUT: '{{.OUTPUT | default (printf "doppler_%s_%s_%s.tar.gz" .VERSION .PLATFORM .ARCH)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum:
+            - freebsd
+            - linux
+            - macOS
+            - netbsd
+            - openbsd
+        - name: ARCH
+          enum:
+            - amd64
+            - arm64
+            - armv6
+            - armv7
+            - i386
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/DopplerHQ/cli/releases/download/{{.VERSION}}/doppler_{{.VERSION}}_{{.PLATFORM}}_{{.ARCH}}.tar.gz
+
+  install:prebuilt:
+    desc: Install extracted Doppler CLI binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: doppler
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/doppler'
+
+  install:homebrew:
+    desc: Install Doppler CLI via Homebrew (defaults to official dopplerhq/cli/doppler tap; set FORMULA=doppler for Homebrew core)
+    summary: |
+      Installs the Doppler CLI via Homebrew. Official Doppler documentation
+      recommends installing `gnupg` separately if you want GPG signature
+      verification for tap/installer binaries. Using `dopplerhq/cli/doppler`
+      supports `doppler update`; set FORMULA=doppler to install from
+      homebrew-core and update with `brew upgrade doppler`.
+    vars:
+      FORMULA: '{{.FORMULA | default "dopplerhq/cli/doppler"}}'
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install Doppler CLI
+    cmds:
+      - brew install {{.FLAGS}} "{{.FORMULA}}"
+
+  test:version:
+    desc: Verify doppler on PATH reports version
+    cmds:
+      - out=$(doppler --version) && case "$out" in v[0-9]*|[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify doppler CLI help lists core workflow subcommands
+    cmds:
+      - out=$(doppler --help) && case "$out" in *login*run*secrets*setup*) ;; *) false ;; esac
+
+  test:
+    desc: Run all Doppler CLI version and help verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+
+  login:
+    desc: Authenticate local Doppler CLI interactively with a Doppler account (optional SCOPE)
+    interactive: true
+    cmds:
+      - doppler login {{if .SCOPE}}--scope "{{.SCOPE}}" {{end}}{{.FLAGS}}
+
+  setup:
+    desc: Bind a directory to a Doppler PROJECT and CONFIG (interactive when omitted; optional SCOPE)
+    interactive: true
+    cmds:
+      - doppler setup {{if .PROJECT}}--project "{{.PROJECT}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{if .SCOPE}}--scope "{{.SCOPE}}" {{end}}{{.FLAGS}}
+
+  run:
+    desc: Execute a command after -- with Doppler secrets injected into the environment (optional PROJECT, CONFIG)
+    interactive: true
+    preconditions:
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: Pass the command to execute after --
+    cmds:
+      - doppler run {{if .PROJECT}}--project "{{.PROJECT}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}} -- {{.CLI_ARGS}}
+
+  secrets:
+    desc: List Doppler secrets for the configured project and config (optional PROJECT, CONFIG; pass FLAGS=--only-names to omit values)
+    silent: true
+    cmds:
+      - doppler secrets {{if .PROJECT}}--project "{{.PROJECT}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}{{.FLAGS}}
+
+  secrets:get:
+    desc: Print the plain value of one Doppler secret NAME (optional PROJECT, CONFIG)
+    silent: true
+    requires:
+      vars: [NAME]
+    cmds:
+      - doppler secrets get {{if .PROJECT}}--project "{{.PROJECT}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}--plain {{.FLAGS}} -- "{{.NAME}}"
+
+  secrets:download:
+    desc: Download Doppler secrets to stdout or FILE in FORMAT (defaults to env; optional PROJECT, CONFIG)
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "env"}}'
+    preconditions:
+      - sh: '{{if .FILE}}test -d "{{.FILE | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output directory {{.FILE | default "" | clean | dir}} first
+    cmds:
+      - doppler secrets download {{if .PROJECT}}--project "{{.PROJECT}}" {{end}}{{if .CONFIG}}--config "{{.CONFIG}}" {{end}}--format "{{.FORMAT}}" {{if .FILE}}"{{.FILE}}"{{else}}--no-file{{end}} {{.FLAGS}}
+
+  me:
+    desc: Display details for the currently authenticated Doppler token
+    silent: true
+    cmds:
+      - doppler me {{.FLAGS}}

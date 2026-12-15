@@ -1,0 +1,158 @@
+version: '3'
+
+tasks:
+  # https://taskfile.dev/docs/installation#verify-installation
+  doctor: task --version
+
+  download:
+    desc: Download go-task/task prebuilt release tarball for VERSION and TARGET to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "3.55.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "task-v%s-%s.tar.gz" .VERSION .TARGET)}}'
+    requires:
+      vars:
+        - name: TARGET
+          enum:
+            - darwin_amd64
+            - darwin_arm64
+            - freebsd_386
+            - freebsd_amd64
+            - freebsd_arm
+            - freebsd_arm64
+            - linux_386
+            - linux_amd64
+            - linux_arm
+            - linux_arm64
+            - linux_riscv64
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/go-task/task/releases/download/v{{.VERSION}}/task_{{.TARGET}}.tar.gz
+
+  install:prebuilt:
+    desc: Install task binary and bundled shell completions from extracted SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:cli
+        vars:
+          BASH_COMP: '{{.SOURCE}}/completion/bash/task.bash'
+          BIN: '{{.SOURCE}}/task'
+          FISH_COMP: '{{.SOURCE}}/completion/fish/task.fish'
+          NAME: task
+          NU_COMP: '{{.SOURCE}}/completion/nu/task-completions.nu'
+          PREFIX: '{{.PREFIX}}'
+          ZSH_COMP: '{{.SOURCE}}/completion/zsh/_task'
+
+  install:homebrew:
+    desc: Install go-task via Homebrew (core formula go-task)
+    cmds:
+      - brew install {{.FLAGS}} go-task
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install go-task-bin via uv (optional VERSION and PYTHON)
+    vars:
+      PACKAGE: go-task-bin{{if .VERSION}}=={{.VERSION}}{{end}}
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating go-task venv
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify task --version prints a version string on PATH
+    cmds:
+      - out=$(task --version) && case "$out" in *[0-9].[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify task --help lists core listing, summary, and cache options on PATH
+    cmds:
+      - out=$(task --help 2>&1) && case "$out" in *--list*--summary* | *--summary*--list*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run an isolated temp-dir task --init, --list-all, --summary, and execution smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run go-task version, help, and isolated Taskfile execution smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  clear-cache:
+    desc: Clear the remote cache
+    cmds:
+      - task --clear-cache
+
+  list:
+    desc: List tasks with descriptions for TARGET_TASKFILE or DIR (optional JSON=true and SORT)
+    silent: true
+    preconditions:
+      - sh: '{{if .TARGET_TASKFILE}}test -f "{{.TARGET_TASKFILE}}"{{else}}true{{end}}'
+        msg: Taskfile {{.TARGET_TASKFILE | default ""}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Directory {{.DIR | default ""}} not found
+    cmds:
+      - task {{if .TARGET_TASKFILE}}-t "{{.TARGET_TASKFILE}}" {{end}}{{if .DIR}}-d "{{.DIR}}" {{end}}{{if eq (.JSON | default "") "true"}}--json {{end}}{{if .SORT}}--sort "{{.SORT}}" {{end}}{{.FLAGS}} --list
+
+  list-all:
+    desc: List all tasks including those without descriptions for TARGET_TASKFILE or DIR (optional JSON=true and SORT)
+    silent: true
+    preconditions:
+      - sh: '{{if .TARGET_TASKFILE}}test -f "{{.TARGET_TASKFILE}}"{{else}}true{{end}}'
+        msg: Taskfile {{.TARGET_TASKFILE | default ""}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Directory {{.DIR | default ""}} not found
+    cmds:
+      - task {{if .TARGET_TASKFILE}}-t "{{.TARGET_TASKFILE}}" {{end}}{{if .DIR}}-d "{{.DIR}}" {{end}}{{if eq (.JSON | default "") "true"}}--json {{end}}{{if .SORT}}--sort "{{.SORT}}" {{end}}{{.FLAGS}} --list-all
+
+  summary:
+    desc: Show detailed summary for TARGET task (optional TARGET_TASKFILE and DIR)
+    silent: true
+    requires:
+      vars: [TARGET]
+    preconditions:
+      - sh: case {{.TARGET | default "" | shellQuote}} in -*) false ;; *) true ;; esac
+        msg: TARGET must be a task name without a leading '-'
+      - sh: '{{if .TARGET_TASKFILE}}test -f "{{.TARGET_TASKFILE}}"{{else}}true{{end}}'
+        msg: Taskfile {{.TARGET_TASKFILE | default ""}} not found
+      - sh: '{{if .DIR}}test -d "{{.DIR}}"{{else}}true{{end}}'
+        msg: Directory {{.DIR | default ""}} not found
+    cmds:
+      - task {{if .TARGET_TASKFILE}}-t "{{.TARGET_TASKFILE}}" {{end}}{{if .DIR}}-d "{{.DIR}}" {{end}}{{.FLAGS}} --summary "{{.TARGET}}"
+
+  init:
+    desc: Initialize a new Taskfile.yml at DEST (directory or file path; defaults to current directory)
+    preconditions:
+      - sh: '{{if .DEST}}case {{.DEST | default "" | shellQuote}} in -*) false ;; *) true ;; esac{{else}}true{{end}}'
+        msg: DEST must not start with '-'
+      - sh: '{{if .DEST}}test -d "{{.DEST}}" || test -d "{{.DEST | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create DEST parent directory {{.DEST | default "" | clean | dir}} first
+    cmds:
+      - task {{.FLAGS}} --init{{if .DEST}} "{{.DEST}}"{{end}}
+
+  completion:
+    desc: Print go-task shell completion script for TARGET_SHELL (bash, zsh, fish, powershell)
+    silent: true
+    vars:
+      TARGET_SHELL: '{{.TARGET_SHELL | default "zsh"}}'
+    requires:
+      vars:
+        - name: TARGET_SHELL
+          enum: [bash, zsh, fish, powershell]
+    cmds:
+      - task --completion "{{.TARGET_SHELL}}"

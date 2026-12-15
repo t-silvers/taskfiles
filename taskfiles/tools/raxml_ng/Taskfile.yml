@@ -1,0 +1,127 @@
+version: '3'
+
+tasks:
+  doctor: raxml-ng --version
+
+  download:
+    desc: Download prebuilt amkozlov/raxml-ng release zip for VERSION and PLATFORM to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.4"}}'
+      PLATFORM: '{{if .PLATFORM}}{{.PLATFORM}}{{else if eq OS "darwin"}}macos{{else if and (eq OS "linux") (eq ARCH "amd64")}}linux_x86_64{{else}}{{OS}}_{{ARCH}}{{end}}'
+      OUTPUT: '{{.OUTPUT | default (printf "raxml-ng_v%s_%s.zip" .VERSION .PLATFORM)}}'
+    requires:
+      vars:
+        - name: PLATFORM
+          enum: [linux_x86_64, macos]
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/amkozlov/raxml-ng/releases/download/{{.VERSION}}/raxml-ng_v{{.VERSION}}_{{.PLATFORM}}.zip
+
+  download:source:
+    desc: Download amkozlov/raxml-ng source zip archive (with submodules) for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.0.4"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "raxml-ng_v%s_source.zip" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/amkozlov/raxml-ng/releases/download/{{.VERSION}}/raxml-ng_v{{.VERSION}}_source.zip
+
+  install:prebuilt:
+    desc: Install extracted prebuilt RAxML-NG binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: raxml-ng
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/raxml-ng'
+
+  install:conda:
+    desc: Install Bioconda raxml-ng into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"raxml-ng{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify raxml-ng --version reports a version string on PATH
+    cmds:
+      - out=$(raxml-ng --version) && case "$out" in *"RAxML-NG v."*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify raxml-ng --help prints core phylogenetic inference options on PATH
+    cmds:
+      - |
+        out=$(raxml-ng --help)
+        for flag in --all --search --check --parse --msa --model; do
+          case "$out" in *"$flag"*) ;; *) false ;; esac
+        done
+
+  test:smoke:
+    desc: Run offline DNA alignment check and ML tree search smoke test with raxml-ng on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all RAxML-NG version, help, and phylogenetic inference smoke tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  check:
+    desc: Validate multiple sequence alignment MSA against substitution MODEL
+    requires:
+      vars: [MODEL, MSA]
+    preconditions:
+      - sh: test -f "{{.MSA}}"
+        msg: Alignment file {{.MSA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - raxml-ng --check --msa "{{.MSA}}" --model "{{.MODEL}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .DATA_TYPE}}--data-type "{{.DATA_TYPE}}" {{end}}{{if eq (.REDO | default "") "true"}}--redo {{end}}{{.FLAGS}}
+
+  parse:
+    desc: Validate MSA with MODEL, compress site patterns into binary .rba alignment, and estimate resources
+    requires:
+      vars: [MODEL, MSA]
+    preconditions:
+      - sh: test -f "{{.MSA}}"
+        msg: Alignment file {{.MSA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - raxml-ng --parse --msa "{{.MSA}}" --model "{{.MODEL}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .DATA_TYPE}}--data-type "{{.DATA_TYPE}}" {{end}}{{if eq (.REDO | default "") "true"}}--redo {{end}}{{.FLAGS}}
+
+  search:
+    desc: Infer maximum-likelihood phylogenetic tree from MSA under MODEL
+    requires:
+      vars: [MODEL, MSA]
+    preconditions:
+      - sh: test -f "{{.MSA}}"
+        msg: Alignment file {{.MSA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - raxml-ng --search --msa "{{.MSA}}" --model "{{.MODEL}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .TREE}}--tree "{{.TREE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .WORKERS}}--workers "{{.WORKERS}}" {{end}}{{if .SEED}}--seed "{{.SEED}}" {{end}}{{if .OUTGROUP}}--outgroup "{{.OUTGROUP}}" {{end}}{{if eq (.REDO | default "") "true"}}--redo {{end}}{{.FLAGS}}
+
+  all:
+    desc: Run combined ML tree search, bootstrapping, and branch support mapping on MSA under MODEL
+    requires:
+      vars: [MODEL, MSA]
+    preconditions:
+      - sh: test -f "{{.MSA}}"
+        msg: Alignment file {{.MSA}} not found
+      - sh: '{{if .PREFIX}}test -d "{{.PREFIX | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PREFIX parent directory {{.PREFIX | default "" | clean | dir}} first
+    cmds:
+      - raxml-ng --all --msa "{{.MSA}}" --model "{{.MODEL}}" {{if .PREFIX}}--prefix "{{.PREFIX}}" {{end}}{{if .TREE}}--tree "{{.TREE}}" {{end}}{{if .BS_TREES}}--bs-trees "{{.BS_TREES}}" {{end}}{{if .BS_METRIC}}--bs-metric "{{.BS_METRIC}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{if .WORKERS}}--workers "{{.WORKERS}}" {{end}}{{if .SEED}}--seed "{{.SEED}}" {{end}}{{if .OUTGROUP}}--outgroup "{{.OUTGROUP}}" {{end}}{{if eq (.REDO | default "") "true"}}--redo {{end}}{{.FLAGS}}

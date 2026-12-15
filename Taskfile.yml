@@ -1,0 +1,184 @@
+version: '3'
+
+includes:
+  formats:bibtex: ./taskfiles/formats/bibtex
+  langs:python: ./taskfiles/langs/python
+  links: ./taskfiles/links
+  recipes:disk: ./taskfiles/recipes/disk
+  recipes:format-lint: ./taskfiles/recipes/format-lint
+  recipes:maintenance: ./taskfiles/recipes/maintenance
+  recipes:repo: ./taskfiles/recipes/repo
+  recipes:work: ./taskfiles/recipes/work
+  recipes:workflows: ./taskfiles/recipes/workflows
+  recipes:workstation: ./taskfiles/recipes/workstation
+  shell:files: ./taskfiles/shell/files
+  shell:processes: ./taskfiles/shell/processes
+  tools: ./taskfiles/tools
+
+tasks:
+  # Validated cross-module reference contract: sibling modules call ONLY `:ref:*`
+  # defined here, never reaching directly into `:tools:*` or sibling namespaces.
+
+  ref:biome:ci:
+    internal: true
+    cmds:
+      - task: tools:biome:ci
+
+  ref:biome:format:
+    internal: true
+    cmds:
+      - task: tools:biome:format
+
+  ref:brew:cleanup:
+    internal: true
+    cmds:
+      - task: tools:brew:cleanup
+
+  ref:brew:cleanup:dry-run:
+    internal: true
+    cmds:
+      - task: tools:brew:cleanup:dry-run
+
+  ref:brew:outdated:
+    internal: true
+    cmds:
+      - task: tools:brew:outdated
+
+  ref:check-jsonschema:dependabot:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:dependabot
+        vars: { DEPENDABOT_FILES: '{{.DEPENDABOT_FILES}}' }
+
+  ref:check-jsonschema:renovate:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:renovate
+        vars: { RENOVATE_FILES: '{{.RENOVATE_FILES}}' }
+
+  ref:check-jsonschema:taskfiles:
+    internal: true
+    cmds:
+      - task: tools:check-jsonschema:check:taskfiles
+        vars: { TASKFILE_GLOB: '{{.TASKFILE_GLOB}}' }
+
+  ref:chezmoi:status:
+    internal: true
+    cmds:
+      - task: tools:chezmoi:status
+
+  ref:disk:report:
+    internal: true
+    cmds:
+      - task: recipes:disk:report
+
+  ref:format-lint:lint:
+    internal: true
+    cmds:
+      - task: recipes:format-lint:lint
+        vars:
+          DEPENDABOT_FILES: '{{.DEPENDABOT_FILES}}'
+          RENOVATE_FILES: '{{.RENOVATE_FILES}}'
+          TASKFILE_GLOB: '{{.TASKFILE_GLOB}}'
+
+  ref:git:status:
+    internal: true
+    cmds:
+      - task: tools:git:status
+
+  ref:git:status:clean:
+    internal: true
+    cmds:
+      - task: tools:git:status:clean
+
+  ref:jactionlint:lint:
+    internal: true
+    cmds:
+      - task: tools:jactionlint:lint
+
+  ref:lychee:check:
+    internal: true
+    cmds:
+      - task: tools:lychee:check
+        vars:
+          FLAGS: '{{.FLAGS}}'
+          INPUT: '{{.INPUT}}'
+          OFFLINE: '{{.OFFLINE}}'
+
+  ref:mise:cache:prune:
+    internal: true
+    cmds:
+      - task: tools:mise:cache:prune
+
+  ref:mise:format:
+    internal: true
+    cmds:
+      - task: tools:mise:format
+
+  ref:mise:lint:
+    internal: true
+    cmds:
+      - task: tools:mise:lint
+
+  ref:mise:ls:
+    internal: true
+    cmds:
+      - task: tools:mise:ls
+        vars: { FLAGS: '{{.FLAGS}}' }
+
+  ref:npm:cache:clean:
+    internal: true
+    cmds:
+      - task: tools:npm:cache:clean
+        vars: { CACHE: '{{.CACHE}}' }
+
+  ref:processes:check:dev:
+    internal: true
+    cmds:
+      - task: shell:processes:check:dev
+
+  ref:processes:status:dev:
+    internal: true
+    cmds:
+      - task: shell:processes:status:dev
+
+  ref:ruff:format:
+    internal: true
+    cmds:
+      - task: tools:ruff:format
+
+  ref:ruff:lint:
+    internal: true
+    cmds:
+      - task: tools:ruff:lint
+
+  ref:task:clear-cache:
+    internal: true
+    cmds:
+      - task: tools:task:clear-cache
+
+  ref:tmutil:status:
+    internal: true
+    cmds:
+      - task: tools:tmutil:status
+
+  ref:ty:check:
+    internal: true
+    cmds:
+      - task: tools:ty:check
+
+  ref:uv:cache:prune:
+    internal: true
+    cmds:
+      - task: tools:uv:cache:prune
+
+  ref:workflows:lint:
+    internal: true
+    cmds:
+      - task: recipes:workflows:lint
+
+  ref:zizmor:audit:
+    internal: true
+    cmds:
+      - task: tools:zizmor:audit
+        vars: { FLAGS: '{{.FLAGS}}' }

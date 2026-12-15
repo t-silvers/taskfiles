@@ -1,0 +1,119 @@
+version: '3'
+
+tasks:
+  doctor: cue version
+
+  version:latest:
+    desc: Print the latest stable CUE release tag from dl.cue.dev
+    silent: true
+    preconditions:
+      - sh: command -v curl
+        msg: curl not found
+    cmds:
+      - curl -fsSL https://dl.cue.dev/latest.txt
+
+  download:
+    desc: Download official prebuilt CUE tarball for VERSION and TARGET from dl.cue.dev to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.18.0"}}'
+      TARGET: '{{.TARGET | default (printf "%s_%s" OS ARCH)}}'
+      OUTPUT: '{{.OUTPUT | default (printf "cue_v%s_%s.tar.gz" .VERSION .TARGET)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://dl.cue.dev/v{{.VERSION}}/cue_v{{.VERSION}}_{{.TARGET}}.tar.gz
+
+  download:checksums:
+    desc: Download official SHA-256 checksums file for CUE VERSION from dl.cue.dev to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "0.18.0"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "cue_v%s_checksums.txt" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://dl.cue.dev/v{{.VERSION}}/cue_v{{.VERSION}}_checksums.txt
+
+  install:prebuilt:
+    desc: Install extracted prebuilt cue binary from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:install:bin
+        vars:
+          NAME: cue
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}/cue'
+
+  install:homebrew:
+    desc: Install CUE via Homebrew core formula
+    preconditions:
+      - sh: command -v brew
+        msg: Homebrew is required to install cue
+    cmds:
+      - brew install {{.FLAGS}} cue
+
+  install:go:
+    desc: Install CUE via go install (VERSION defaults to latest)
+    vars:
+      VERSION: '{{.VERSION | default "latest"}}'
+    preconditions:
+      - sh: command -v go
+        msg: Go toolchain is required to install cue via go install
+    cmds:
+      - go install {{.FLAGS}} "cuelang.org/go/cmd/cue@{{.VERSION}}"
+
+  test:version:
+    desc: Verify cue version prints a cue version header on PATH
+    cmds:
+      - out=$(cue version) && case "$out" in "cue version "*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run offline cue fmt, vet, eval, and export smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run CUE version and offline fmt/vet/eval/export smoke tests
+    cmds:
+      - task: test:version
+      - task: test:smoke
+
+  fmt:
+    desc: Format CUE files in place via cue fmt
+    cmds:
+      - cue fmt {{.FLAGS}} {{.CLI_ARGS}}
+
+  fmt:check:
+    desc: Check CUE formatting without modifying files via cue fmt --check
+    cmds:
+      - cue fmt --check {{.FLAGS}} {{.CLI_ARGS}}
+
+  vet:
+    desc: Validate CUE and data files against constraints via cue vet
+    cmds:
+      - cue vet {{if eq (.CONCRETE | default "") "true"}}-c {{end}}{{if .SCHEMA}}-d "{{.SCHEMA}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  eval:
+    desc: Evaluate and print CUE configuration via cue eval
+    silent: true
+    cmds:
+      - cue eval {{if eq (.CONCRETE | default "") "true"}}-c {{end}}{{if .EXPR}}-e {{.EXPR | default "" | shellQuote}} {{end}}{{if .SCHEMA}}-d "{{.SCHEMA}}" {{end}}{{if .OUT}}--out "{{.OUT}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  export:
+    desc: Evaluate CUE configuration and export concrete data to stdout or OUTFILE
+    silent: true
+    preconditions:
+      - sh: '{{if and .OUTFILE (ne .OUTFILE "-")}}test -d "{{.OUTFILE | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create output parent directory {{.OUTFILE | default "" | clean | dir}} first
+      - sh: '{{if and .OUTFILE (ne .OUTFILE "-") (ne (.FORCE | default "") "true")}}test ! -e "{{.OUTFILE}}" && test ! -L "{{.OUTFILE}}"{{else}}true{{end}}'
+        msg: Output file {{.OUTFILE | default ""}} already exists (set FORCE=true to overwrite)
+    cmds:
+      - cue export {{if .OUT}}--out "{{.OUT}}" {{end}}{{if .OUTFILE}}--outfile "{{.OUTFILE}}" {{end}}{{if eq (.FORCE | default "") "true"}}--force {{end}}{{if .EXPR}}-e {{.EXPR | default "" | shellQuote}} {{end}}{{if .SCHEMA}}-d "{{.SCHEMA}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}
+
+  def:
+    desc: Print consolidated CUE definitions via cue def
+    silent: true
+    cmds:
+      - cue def {{if .OUT}}--out "{{.OUT}}" {{end}}{{.FLAGS}} {{.CLI_ARGS}}

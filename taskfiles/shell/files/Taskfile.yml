@@ -1,0 +1,76 @@
+version: '3'
+
+tasks:
+  checksum:
+    desc: Verify FILE against an expected SHA256 hex digest
+    requires:
+      vars: [FILE, SHA256]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/sha256-verify.sh" "{{.FILE}}" "{{.SHA256}}"'
+
+  checksum:md5:
+    desc: Verify FILE against an expected 32-character MD5 hex digest (macOS + Linux portable)
+    requires:
+      vars: [FILE, MD5]
+    preconditions:
+      - sh: test -f {{.FILE | shellQuote}}
+        msg: File not found {{.FILE}}
+      - sh: md5={{.MD5 | shellQuote}} && test "${#md5}" -eq 32 && case "$md5" in *[!0-9A-Fa-f]*) false ;; *) true ;; esac
+        msg: Invalid MD5 digest (expected 32 hex characters)
+      - sh: command -v md5sum || command -v md5
+        msg: Neither md5sum nor md5 is installed
+    cmds:
+      - |
+        if command -v md5sum >/dev/null 2>&1; then
+          raw=$(md5sum < {{.FILE | shellQuote}})
+          actual=$(printf '%s\n' "$raw" | LC_ALL=C awk '{ print tolower($1) }')
+        else
+          raw=$(md5 -q < {{.FILE | shellQuote}})
+          actual=$(printf '%s\n' "$raw" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+        fi
+        expected={{.MD5 | lower | shellQuote}}
+        test "$actual" = "$expected" || { printf 'MD5 mismatch for %s\n  expected: %s\n  actual:   %s\n' {{.FILE | shellQuote}} "$expected" "$actual" >&2; exit 1; }
+        printf 'MD5 ok: %s\n' {{.FILE | shellQuote}}
+
+  checksum:md5:file:
+    desc: Verify FILE against an MD5_FILE (.md5 or multi-entry md5sum.txt manifest; optional ENTRY)
+    requires:
+      vars: [FILE, MD5_FILE]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/verify-md5.sh" "{{.FILE}}" "{{.MD5_FILE}}"{{if .ENTRY}} "{{.ENTRY}}"{{end}}'
+
+  compare:
+    desc: Print a sorted line-set comparison of FIRST and SECOND using OP (default difference; intersection, only-first, only-second)
+    silent: true
+    vars:
+      OP: '{{.OP | default "difference"}}'
+    requires:
+      vars:
+        - FIRST
+        - SECOND
+        - name: OP
+          enum: [intersection, difference, only-first, only-second]
+    preconditions:
+      - sh: test -f "{{.FIRST}}"
+        msg: 'File not found: {{.FIRST}}'
+      - sh: test -f "{{.SECOND}}"
+        msg: 'File not found: {{.SECOND}}'
+    cmds:
+      - '"{{.TASKFILE_DIR}}/compare-lines.sh" "{{.OP}}" "{{.FIRST}}" "{{.SECOND}}"'
+
+  download-batch:
+    desc: Atomically download HTTP(S) URLs listed in FILE into existing DIR without overwriting
+    requires:
+      vars: [FILE, DIR]
+    cmds:
+      - '"{{.TASKFILE_DIR}}/download-batch.sh" "{{.FILE}}" "{{.DIR}}"'
+
+  symlink:
+    desc: Create symlink at LINK pointing to SRC without replacing an existing path
+    requires:
+      vars: [LINK, SRC]
+    preconditions:
+      - sh: test ! -e "{{.LINK | clean}}" && test ! -L "{{.LINK | clean}}"
+        msg: 'Refusing to overwrite existing path: {{.LINK}}'
+    cmds:
+      - ln -s -- "{{.SRC}}" "{{.LINK}}"

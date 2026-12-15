@@ -1,0 +1,230 @@
+version: '3'
+
+tasks:
+  doctor: bcftools --version
+
+  download:
+    desc: Download samtools/bcftools release tar.bz2 archive for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "1.25"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "bcftools-%s.tar.bz2" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/samtools/bcftools/releases/download/{{.VERSION}}/bcftools-{{.VERSION}}.tar.bz2
+
+  configure:
+    desc: Configure bcftools in SOURCE for installation into PREFIX (optional WITH_HTSLIB and LIBGSL)
+    vars:
+      LIBGSL: '{{.LIBGSL | default "false"}}'
+      PERL_FILTERS: '{{.PERL_FILTERS | default "false"}}'
+    requires:
+      vars:
+        - PREFIX
+        - SOURCE
+        - name: LIBGSL
+          enum: ['true', 'false']
+        - name: PERL_FILTERS
+          enum: ['true', 'false']
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before configuring bcftools
+      - sh: test -x "{{.SOURCE}}/configure"
+        msg: Executable configure script not found in {{.SOURCE}} (use a release tar.bz2 or run autoreconf -i)
+      - sh: '{{if and .WITH_HTSLIB (ne .WITH_HTSLIB "system")}}test -d "{{.WITH_HTSLIB}}"{{else}}true{{end}}'
+        msg: HTSlib directory {{.WITH_HTSLIB | default ""}} not found
+      - sh: '{{if .CC}}command -v "{{.CC}}"{{else}}command -v gcc || command -v clang{{end}}'
+        msg: C compiler not found
+    cmds:
+      - cd "{{.SOURCE}}" && {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}./configure --prefix="{{.PREFIX}}" {{if .WITH_HTSLIB}}--with-htslib="{{.WITH_HTSLIB}}" {{end}}{{if eq .LIBGSL "true"}}--enable-libgsl {{end}}{{if eq .PERL_FILTERS "true"}}--enable-perl-filters {{end}}{{.CONFIGURE_FLAGS}}
+
+  compile:
+    desc: Compile configured bcftools source tree in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile"
+        msg: Makefile not found in {{.SOURCE}}; run configure first
+    cmds:
+      - make -C "{{.SOURCE}}" {{if .JOBS}}-j "{{.JOBS}}" {{end}}{{.MAKE_FLAGS}}
+
+  check:
+    desc: Run upstream bcftools build test suite in SOURCE
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -x "{{.SOURCE}}/bcftools"
+        msg: Compiled bcftools binary not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" test {{.MAKE_FLAGS}}
+
+  install:prefix:
+    desc: Install compiled bcftools from SOURCE into its configured PREFIX
+    requires:
+      vars: [SOURCE]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before installing bcftools
+      - sh: command -v make
+        msg: make not found
+      - sh: test -x "{{.SOURCE}}/bcftools"
+        msg: Compiled bcftools binary not found in {{.SOURCE}}; run compile first
+    cmds:
+      - make -C "{{.SOURCE}}" install {{.MAKE_FLAGS}}
+
+  install:build:
+    desc: Configure, compile, and install bcftools from SOURCE into new PREFIX
+    requires:
+      vars: [PREFIX, SOURCE]
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - task: configure
+        vars:
+          CC: '{{.CC}}'
+          CFLAGS: '{{.CFLAGS}}'
+          CONFIGURE_FLAGS: '{{.CONFIGURE_FLAGS}}'
+          LDFLAGS: '{{.LDFLAGS}}'
+          LIBGSL: '{{.LIBGSL}}'
+          PERL_FILTERS: '{{.PERL_FILTERS}}'
+          PREFIX: '{{.PREFIX}}'
+          SOURCE: '{{.SOURCE}}'
+          WITH_HTSLIB: '{{.WITH_HTSLIB}}'
+      - task: compile
+        vars:
+          JOBS: '{{.JOBS}}'
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+      - task: install:prefix
+        vars:
+          MAKE_FLAGS: '{{.MAKE_FLAGS}}'
+          SOURCE: '{{.SOURCE}}'
+
+  install:homebrew:
+    desc: Install bcftools via Homebrew
+    cmds:
+      - brew install {{.FLAGS}} bcftools
+
+  install:conda:
+    desc: Install Bioconda bcftools into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"bcftools{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify bcftools prints a bcftools version header
+    cmds:
+      - out=$(bcftools --version) && case "$out" in bcftools*) ;; *) false ;; esac
+
+  test:plugins:
+    desc: Verify bcftools plugin discovery lists available plugins
+    cmds:
+      - out=$(bcftools plugin -l) && test -n "$out"
+
+  test:smoke:
+    desc: Run end-to-end VCF/BCF view, CSI index, query, and stats smoke test
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run bcftools version, plugin discovery, and functional VCF/BCF smoke tests
+    cmds:
+      - task: test:version
+      - task: test:plugins
+      - task: test:smoke
+
+  view:
+    desc: View, subset, filter, or convert VCF/BCF INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    cmds:
+      - bcftools view {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_TYPE}}-O "{{.OUTPUT_TYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  index:
+    desc: Build CSI (or TBI via FLAGS=-t) index for compressed VCF/BCF INPUT
+    requires:
+      vars: [INPUT]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input VCF/BCF {{.INPUT}} not found
+    cmds:
+      - bcftools index {{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  query:
+    desc: Extract formatted fields FORMAT from VCF/BCF INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    requires:
+      vars: [FORMAT]
+    cmds:
+      - bcftools query -f {{.FORMAT | shellQuote}} {{.FLAGS}} "{{.INPUT}}"
+
+  stats:
+    desc: Compute summary statistics for VCF/BCF INPUT (defaults to stdin)
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    preconditions:
+      - sh: '{{if .FASTA}}test -f "{{.FASTA}}"{{else}}true{{end}}'
+        msg: Reference FASTA {{.FASTA | default ""}} not found
+    cmds:
+      - bcftools stats {{if .FASTA}}-F "{{.FASTA}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  norm:
+    desc: Left-align and normalize indels in VCF/BCF INPUT against reference FASTA
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    requires:
+      vars: [FASTA]
+    preconditions:
+      - sh: test -f "{{.FASTA}}"
+        msg: Reference FASTA {{.FASTA}} not found
+    cmds:
+      - bcftools norm -f "{{.FASTA}}" {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_TYPE}}-O "{{.OUTPUT_TYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  filter:
+    desc: Filter VCF/BCF INPUT by INCLUDE (-i) or EXCLUDE (-e) expression
+    silent: true
+    vars:
+      INPUT: '{{.INPUT | default "-"}}'
+    preconditions:
+      - sh: '{{if or .INCLUDE .EXCLUDE}}true{{else}}false{{end}}'
+        msg: Set INCLUDE or EXCLUDE filter expression
+    cmds:
+      - bcftools filter {{if .INCLUDE}}-i {{.INCLUDE | shellQuote}} {{end}}{{if .EXCLUDE}}-e {{.EXCLUDE | shellQuote}} {{end}}{{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_TYPE}}-O "{{.OUTPUT_TYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} "{{.INPUT}}"
+
+  concat:
+    desc: Concatenate VCF/BCF INPUTS sharing the same sample set
+    silent: true
+    requires:
+      vars: [INPUTS]
+    cmds:
+      - bcftools concat {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_TYPE}}-O "{{.OUTPUT_TYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} {{.INPUTS}}
+
+  merge:
+    desc: Merge VCF/BCF INPUTS from non-overlapping sample sets
+    silent: true
+    requires:
+      vars: [INPUTS]
+    cmds:
+      - bcftools merge {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .OUTPUT_TYPE}}-O "{{.OUTPUT_TYPE}}" {{end}}{{if .THREADS}}--threads "{{.THREADS}}" {{end}}{{.FLAGS}} {{.INPUTS}}
+
+  plugins:
+    desc: List available bcftools plugins
+    silent: true
+    cmds:
+      - bcftools plugin -l {{.FLAGS}}

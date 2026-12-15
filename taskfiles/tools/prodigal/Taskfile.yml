@@ -1,0 +1,122 @@
+version: '3'
+
+tasks:
+  doctor: prodigal -v
+
+  download:
+    desc: Download hyattpd/Prodigal source tarball for VERSION to OUTPUT
+    vars:
+      VERSION: '{{.VERSION | default "2.6.3"}}'
+      OUTPUT: '{{.OUTPUT | default (printf "prodigal-%s.tar.gz" .VERSION)}}'
+    cmds:
+      - task: :ref:curl:download
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          URL: https://github.com/hyattpd/Prodigal/archive/refs/tags/v{{.VERSION}}.tar.gz
+
+  install:build:
+    desc: Build and install Prodigal from SOURCE into new PREFIX
+    vars:
+      JOBS: '{{.JOBS | default "1"}}'
+    requires:
+      vars: [PREFIX, SOURCE]
+    preconditions:
+      - sh: command -v make
+        msg: make not found
+      - sh: test -f "{{.SOURCE}}/Makefile" && test -f "{{.SOURCE}}/main.c"
+        msg: Prodigal source (Makefile and main.c) not found in {{.SOURCE}}
+    cmds:
+      - task: :ref:prefix:guard
+        vars:
+          PREFIX: '{{.PREFIX}}'
+      - make -C "{{.SOURCE}}" -j "{{.JOBS}}" {{if .CC}}CC="{{.CC}}" {{end}}{{if .CFLAGS}}CFLAGS="{{.CFLAGS}}" {{end}}{{if .LDFLAGS}}LDFLAGS="{{.LDFLAGS}}" {{end}}{{.MAKE_FLAGS}} all
+      - mkdir -p -- "{{.PREFIX}}/bin"
+      - install -m 0755 -- "{{.SOURCE}}/prodigal" "{{.PREFIX}}/bin/prodigal"
+
+  install:conda:
+    desc: Install Bioconda prodigal into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"prodigal{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:homebrew:
+    desc: Install Prodigal via Homebrew
+    preconditions:
+      - sh: command -v brew
+        msg: brew not found
+    cmds:
+      - brew install {{.FLAGS}} prodigal
+
+  test:version:
+    desc: Verify prodigal -v prints its version string on PATH
+    cmds:
+      - out=$(prodigal -v 2>&1) && case "$out" in *"Prodigal V"[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify prodigal -h prints usage and core prediction flags on PATH
+    cmds:
+      - out=$(prodigal -h 2>&1) && case "$out" in *"-a:"*"-d:"*"-f:"*"-p:"*) ;; *) false ;; esac
+
+  test:smoke:
+    desc: Run functional Prodigal metagenomic gene prediction smoke test on PATH
+    cmds:
+      - '"{{.TASKFILE_DIR}}/test-smoke.sh"'
+
+  test:
+    desc: Run all Prodigal verification tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:smoke
+
+  train:
+    desc: Train a Prodigal single-genome model on INPUT (>= 20 kbp) and save to new TRAINING file
+    requires:
+      vars: [INPUT, TRAINING]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input genome file {{.INPUT}} not found
+      - sh: test -d "{{.TRAINING | clean | dir}}"
+        msg: Create TRAINING parent directory {{.TRAINING | clean | dir}} first
+      - sh: test ! -e "{{.TRAINING}}" && test ! -L "{{.TRAINING}}"
+        msg: Training file {{.TRAINING}} already exists (prodigal -t reads existing files instead of training)
+    cmds:
+      - prodigal -i "{{.INPUT}}" -t "{{.TRAINING}}" {{if .TABLE}}-g "{{.TABLE}}" {{end}}{{if eq (.MASK | default "") "true"}}-m {{end}}{{if eq (.NONSD | default "") "true"}}-n {{end}}{{if eq (.QUIET | default "") "true"}}-q {{end}}{{.FLAGS}}
+
+  predict:
+    desc: Predict prokaryotic protein-coding genes from INPUT FASTA/GenBank sequence
+    silent: true
+    vars:
+      FORMAT: '{{.FORMAT | default "gbk"}}'
+      MODE: '{{.MODE | default "single"}}'
+    requires:
+      vars:
+        - INPUT
+        - name: FORMAT
+          enum: [gbk, gff, sco]
+        - name: MODE
+          enum: [single, meta]
+    preconditions:
+      - sh: test -f "{{.INPUT}}"
+        msg: Input sequence file {{.INPUT}} not found
+      - sh: '{{if and .TRAINING (eq .MODE "meta")}}false{{else}}true{{end}}'
+        msg: Cannot combine TRAINING (-t) with MODE=meta
+      - sh: '{{if and .TRAINING (eq (.NONSD | default "") "true")}}false{{else}}true{{end}}'
+        msg: Cannot combine existing TRAINING (-t) with NONSD=true (-n)
+      - sh: '{{if .TRAINING}}test -f "{{.TRAINING}}"{{else}}true{{end}}'
+        msg: Training file {{.TRAINING | default ""}} not found (create it first with prodigal:train)
+      - sh: '{{if .OUTPUT}}test -d "{{.OUTPUT | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUTPUT parent directory {{.OUTPUT | default "" | clean | dir}} first
+      - sh: '{{if .PROTEINS}}test -d "{{.PROTEINS | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create PROTEINS parent directory {{.PROTEINS | default "" | clean | dir}} first
+      - sh: '{{if .GENES}}test -d "{{.GENES | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create GENES parent directory {{.GENES | default "" | clean | dir}} first
+      - sh: '{{if .SCORES}}test -d "{{.SCORES | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create SCORES parent directory {{.SCORES | default "" | clean | dir}} first
+    cmds:
+      - prodigal -i "{{.INPUT}}" -f "{{.FORMAT}}" -p "{{.MODE}}" {{if .OUTPUT}}-o "{{.OUTPUT}}" {{end}}{{if .PROTEINS}}-a "{{.PROTEINS}}" {{end}}{{if .GENES}}-d "{{.GENES}}" {{end}}{{if .SCORES}}-s "{{.SCORES}}" {{end}}{{if .TRAINING}}-t "{{.TRAINING}}" {{end}}{{if .TABLE}}-g "{{.TABLE}}" {{end}}{{if eq (.CLOSED | default "") "true"}}-c {{end}}{{if eq (.MASK | default "") "true"}}-m {{end}}{{if eq (.NONSD | default "") "true"}}-n {{end}}{{if eq (.QUIET | default "") "true"}}-q {{end}}{{.FLAGS}}

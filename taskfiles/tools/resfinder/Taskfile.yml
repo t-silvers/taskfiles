@@ -1,0 +1,94 @@
+version: '3'
+
+tasks:
+  doctor: python -m resfinder --version
+
+  install:conda:
+    desc: Install Bioconda resfinder (with blast and kma dependencies) into an existing conda ENV or PREFIX
+    cmds:
+      - task: :ref:conda:install
+        vars:
+          CHANNELS: -c conda-forge -c bioconda
+          ENV: '{{.ENV}}'
+          FLAGS: '{{.FLAGS}}'
+          PACKAGES: '"resfinder{{if .VERSION}}={{.VERSION}}{{end}}"'
+          PREFIX: '{{.PREFIX}}'
+
+  install:venv:
+    desc: Create a new Python venv at PREFIX and install resfinder via uv (requires blastn and kma on PATH)
+    vars:
+      PACKAGE: '{{if .SOURCE}}{{.SOURCE}}{{else}}resfinder{{if .VERSION}}=={{.VERSION}}{{end}}{{end}}'
+    requires:
+      vars: [PREFIX]
+    preconditions:
+      - sh: test -z "${DESTDIR:-}"
+        msg: Unset DESTDIR before creating ResFinder venv
+      - sh: '{{if .SOURCE}}test -f "{{.SOURCE}}/pyproject.toml" || test -f "{{.SOURCE}}/setup.py"{{else}}true{{end}}'
+        msg: ResFinder pyproject.toml or setup.py not found in {{.SOURCE | default ""}}
+    cmds:
+      - task: :ref:uv:venv
+        vars:
+          PREFIX: '{{.PREFIX}}'
+          PYTHON: '{{.PYTHON}}'
+      - task: :ref:uv:pip:install
+        vars:
+          FLAGS: '{{.UV_FLAGS}}'
+          PACKAGES: '"{{.PACKAGE}}"'
+          PYTHON: '{{.PREFIX}}'
+
+  test:version:
+    desc: Verify python -m resfinder --version reports a version string on PATH
+    cmds:
+      - out=$(python -m resfinder --version 2>&1) && case "$out" in *[0-9]"."[0-9]*) ;; *) false ;; esac
+
+  test:help:
+    desc: Verify python -m resfinder --help lists core AMR detection flags on PATH
+    cmds:
+      - |
+        out=$(python -m resfinder --help)
+        for flag in --inputfasta --inputfastq --outputPath --acquired --point; do
+          case "$out" in *"$flag"*) ;; *) false ;; esac
+        done
+
+  test:deps:
+    desc: Verify ResFinder external alignment dependencies (blastn and kma) are available on PATH
+    cmds:
+      - command -v blastn
+      - command -v kma
+
+  test:
+    desc: Run all ResFinder version, help, and runtime dependency tests
+    cmds:
+      - task: test:version
+      - task: test:help
+      - task: test:deps
+
+  run:
+    desc: Detect acquired AMR genes, point mutations, and disinfectant resistance from FASTA or R1/R2 reads into OUTPUT
+    requires:
+      vars: [OUTPUT]
+    preconditions:
+      - sh: '{{if and .FASTA .R1}}false{{else if or .FASTA .R1}}true{{else}}false{{end}}'
+        msg: Set exactly one of FASTA or R1
+      - sh: '{{if and .R2 (not .R1)}}false{{else}}true{{end}}'
+        msg: R2 requires R1
+      - sh: '{{if .FASTA}}test -f "{{.FASTA}}"{{else}}true{{end}}'
+        msg: Input FASTA file {{.FASTA | default ""}} not found
+      - sh: '{{if .R1}}test -f "{{.R1}}"{{else}}true{{end}}'
+        msg: Input FASTQ file {{.R1 | default ""}} not found
+      - sh: '{{if .R2}}test -f "{{.R2}}"{{else}}true{{end}}'
+        msg: Mate FASTQ file {{.R2 | default ""}} not found
+      - sh: test -d "{{.OUTPUT | clean | dir}}"
+        msg: Create OUTPUT parent directory {{.OUTPUT | clean | dir}} first
+      - sh: '{{if or (eq (.ACQUIRED | default "") "true") (eq (.POINT | default "") "true") (eq (.DISINFECTANT | default "") "true") .FLAGS}}true{{else}}false{{end}}'
+        msg: Enable at least one of ACQUIRED=true, POINT=true, DISINFECTANT=true, or pass mode flags in FLAGS
+      - sh: '{{if .DB_RES}}test -d "{{.DB_RES}}"{{else}}true{{end}}'
+        msg: ResFinder database directory {{.DB_RES | default ""}} not found
+      - sh: '{{if .DB_POINT}}test -d "{{.DB_POINT}}"{{else}}true{{end}}'
+        msg: PointFinder database directory {{.DB_POINT | default ""}} not found
+      - sh: '{{if .DB_DISINF}}test -d "{{.DB_DISINF}}"{{else}}true{{end}}'
+        msg: DisinFinder database directory {{.DB_DISINF | default ""}} not found
+      - sh: '{{if .OUT_JSON}}test -d "{{.OUT_JSON | default "" | clean | dir}}"{{else}}true{{end}}'
+        msg: Create OUT_JSON parent directory {{.OUT_JSON | default "" | clean | dir}} first
+    cmds:
+      - python -m resfinder {{if .FASTA}}-ifa "{{.FASTA}}" {{end}}{{if .R1}}-ifq "{{.R1}}" {{if .R2}}"{{.R2}}" {{end}}{{end}}{{if eq (.NANOPORE | default "") "true"}}--nanopore {{end}}-o "{{.OUTPUT}}" {{if .OUT_JSON}}--out_json "{{.OUT_JSON}}" {{end}}{{if .SPECIES}}-s "{{.SPECIES}}" {{end}}{{if eq (.IGNORE_MISSING_SPECIES | default "") "true"}}--ignore_missing_species {{end}}{{if eq (.ACQUIRED | default "") "true"}}--acquired {{end}}{{if eq (.POINT | default "") "true"}}--point {{end}}{{if eq (.DISINFECTANT | default "") "true"}}--disinfectant {{end}}{{if .DB_RES}}--db_path_res "{{.DB_RES}}" {{end}}{{if .DB_POINT}}--db_path_point "{{.DB_POINT}}" {{end}}{{if .DB_DISINF}}--db_path_disinf "{{.DB_DISINF}}" {{end}}{{if .MIN_COV}}--min_cov "{{.MIN_COV}}" {{end}}{{if .THRESHOLD}}--threshold "{{.THRESHOLD}}" {{end}}{{if .MIN_COV_POINT}}--min_cov_point "{{.MIN_COV_POINT}}" {{end}}{{if .THRESHOLD_POINT}}--threshold_point "{{.THRESHOLD_POINT}}" {{end}}{{if eq (.UNKNOWN_MUT | default "") "true"}}--unknown_mut {{end}}{{.FLAGS}}
