@@ -8,7 +8,15 @@ import pathlib
 import sys
 
 LINKS_PATH = pathlib.Path(__file__).resolve().parent / "links.json"
-DEFAULT_ORDER = ("docs", "homepage", "repo", "releases", "changelog", "package", "paper")
+DEFAULT_ORDER = (
+    "docs",
+    "homepage",
+    "repo",
+    "releases",
+    "changelog",
+    "package",
+    "paper",
+)
 
 
 def load_links() -> dict[str, dict[str, str]]:
@@ -45,7 +53,9 @@ def main(argv: list[str]) -> None:
         kind = argv[2] if len(argv) == 3 and argv[2] else ""
         entry = data.get(tool)
         if not isinstance(entry, dict):
-            die(f"No curated links found for tool '{tool}' (run links:list to see available tools)")
+            die(
+                f"No curated links found for tool '{tool}' (run links:list to see available tools)"
+            )
         if kind:
             url = entry.get(kind)
             if not url:

@@ -93,7 +93,9 @@ def _check_package(file: Path, accession: str) -> None:
             members[name] = info
 
         checksums: dict[str, str] = {}
-        for line in _read_member(archive, members, "md5sum.txt").decode("utf-8").splitlines():
+        for line in (
+            _read_member(archive, members, "md5sum.txt").decode("utf-8").splitlines()
+        ):
             match = re.fullmatch(r"([0-9a-fA-F]{32}) [ *](.+)", line)
             if match is None:
                 raise ValueError("Malformed MD5 manifest line.")
@@ -112,7 +114,9 @@ def _check_package(file: Path, accession: str) -> None:
         }
         missing_md5 = ({REPORT_PATH, CATALOG_PATH} | dataset_files) - checksums.keys()
         if missing_md5:
-            raise ValueError(f"Archive files missing from md5sum.txt: {sorted(missing_md5)}")
+            raise ValueError(
+                f"Archive files missing from md5sum.txt: {sorted(missing_md5)}"
+            )
 
         for name, expected in checksums.items():
             info = members[name]
@@ -156,7 +160,11 @@ def _check_package(file: Path, accession: str) -> None:
             for item in assembly.get("files", []):
                 rel = _member_path(item["filePath"])
                 name = _member_path(f"ncbi_dataset/data/{rel}")
-                if name not in members or members[name].is_dir() or name not in checksums:
+                if (
+                    name not in members
+                    or members[name].is_dir()
+                    or name not in checksums
+                ):
                     raise ValueError(
                         f"Catalog file is missing or lacks a checksum: {name}"
                     )
@@ -166,8 +174,12 @@ def _check_package(file: Path, accession: str) -> None:
                             "Catalog FASTA accession differs from the requested assembly."
                         )
                     catalog_fasta.append(name)
-        if len(catalog_fasta) != len(set(catalog_fasta)) or set(catalog_fasta) != set(fasta):
-            raise ValueError("Catalog genomic FASTA files differ from archive contents.")
+        if len(catalog_fasta) != len(set(catalog_fasta)) or set(catalog_fasta) != set(
+            fasta
+        ):
+            raise ValueError(
+                "Catalog genomic FASTA files differ from archive contents."
+            )
 
         sequences = 0
         bases = 0
@@ -178,7 +190,11 @@ def _check_package(file: Path, accession: str) -> None:
             bases += length
 
         expected_length = report[0].get("assemblyStats", {}).get("totalSequenceLength")
-        if expected_length is None or isinstance(expected_length, bool) or int(expected_length) != bases:
+        if (
+            expected_length is None
+            or isinstance(expected_length, bool)
+            or int(expected_length) != bases
+        ):
             raise ValueError(
                 "FASTA length missing or differs from assemblyStats.totalSequenceLength."
             )
@@ -203,9 +219,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if re.fullmatch(r"GC[AF]_[0-9]{9}\.[1-9][0-9]*", args.accession) is None:
-        raise ValueError(
-            "Use one versioned assembly accession, e.g. GCA_000005845.2."
-        )
+        raise ValueError("Use one versioned assembly accession, e.g. GCA_000005845.2.")
 
     _check_package(args.file, args.accession)
 
